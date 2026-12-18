@@ -101,7 +101,16 @@ fn open_link(url: &str) {
         }
         return;
     }
-    let Some(path) = markdown::path_from_file_url(url) else { return };
+    let Some(link) = markdown::path_from_file_url(url) else { return };
+    if markdown::is_network_path(&link) {
+        return;
+    }
+    // Decide on what the link really points to: a symlink named x.png must
+    // not smuggle a script or app past the checks below.
+    let Ok(path) = std::fs::canonicalize(&link) else { return };
+    if markdown::is_network_path(&path) {
+        return;
+    }
     let Ok(meta) = std::fs::metadata(&path) else { return };
     let file_url = || NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     if meta.is_dir() {

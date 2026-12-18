@@ -245,7 +245,7 @@ fn image_src(value: &str, base: Option<&Path>) -> Option<String> {
 
 /// Auto-mounted network locations (autofs `/net`, `/Network`, `/automount`)
 /// and file URLs naming another host.
-fn is_network_path(p: &Path) -> bool {
+pub fn is_network_path(p: &Path) -> bool {
     ["/net", "/Network", "/automount", "/System/Volumes/Data/net", "/System/Volumes/Data/Network"]
         .iter()
         .any(|root| p.starts_with(root))
