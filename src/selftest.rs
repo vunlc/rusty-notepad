@@ -167,6 +167,9 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     // --- Markdown Preview -------------------------------------------------
     markdown_preview_checks(app, &mut t, dir);
 
+    // --- Tools ▸ JSON / YAML -----------------------------------------------
+    json_yaml_checks(app, &mut t);
+
     // --- tabs keep their own text and state ------------------------------
     let a = dir.join("a.txt");
     let b = dir.join("b.txt");
@@ -359,7 +362,10 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     match app.build_context_menu() {
         Some(m) => {
             let titles: Vec<String> = (0..m.numberOfItems()).filter_map(|i| m.itemAtIndex(i)).map(|i| i.title().to_string()).collect();
-            let has_cmd = find_tag(&m, EDIT_UPPER).is_some() && find_tag(&m, SEARCH_MARK_ONE_BASE + 5).is_some() && find_tag(&m, VIEW_MDPREVIEW).is_some();
+            let has_cmd = find_tag(&m, EDIT_UPPER).is_some() && find_tag(&m, SEARCH_MARK_ONE_BASE + 5).is_some() && find_tag(&m, VIEW_MDPREVIEW).is_some()
+                && find_tag(&m, TOOL_JSON_FORMAT).is_some()
+                && find_tag(&m, TOOL_JSON_SCHEMA_VALIDATE).is_some()
+                && find_tag(&m, TOOL_YAML_TO_JSON).is_some();
             let folder = (0..m.numberOfItems()).filter_map(|i| m.itemAtIndex(i)).find_map(|i| i.submenu().filter(|s| s.title().to_string() == "Style all occurrences of token"));
             t.check(
                 "context menu built from default XML",
@@ -406,6 +412,76 @@ fn lexer_name(app: &App) -> String {
     let mut buf = vec![0u8; n + 1];
     app.sci.send(SCI_GETLEXERLANGUAGE, 0, buf.as_mut_ptr() as isize);
     String::from_utf8_lossy(&buf[..n]).into_owned()
+}
+
+/// Tools ▸ JSON and Tools ▸ YAML on a scratch document (commands that
+/// don't open dialogs).
+fn json_yaml_checks(app: &mut App, t: &mut T) {
+    app.new_doc();
+    app.sci.send(SCI_SETUSETABS, 0, 0);
+    app.sci.send(SCI_SETINDENT, 2, 0);
+    set_doc_text(app, "{\"b\":1.50,\"a\":[1,{\"x\":\"y\"}]}\n");
+    app.run_command(TOOL_JSON_FORMAT);
+    let text = app.sci.text();
+    t.check("JSON format", text == "{\n  \"b\": 1.50,\n  \"a\": [\n    1,\n    {\n      \"x\": \"y\"\n    }\n  ]\n}\n", || text.clone());
+    app.sci.call(SCI_UNDO);
+    t.check("JSON format is one undo step", app.sci.text() == "{\"b\":1.50,\"a\":[1,{\"x\":\"y\"}]}\n", || app.sci.text());
+    app.run_command(TOOL_JSON_SORT);
+    app.run_command(TOOL_JSON_COMPRESS);
+    let text = app.sci.text();
+    t.check("JSON sort keys + compress", text == "{\"a\":[1,{\"x\":\"y\"}],\"b\":1.50}\n", || text.clone());
+
+    // Only the selection is changed when there is one.
+    set_doc_text(app, "data = {\"k\": [1, 2]};");
+    app.sci.set_sel(7, 20);
+    app.run_command(TOOL_JSON_ESCAPE);
+    let text = app.sci.text();
+    t.check("escape selection as JSON string", text == "data = \"{\\\"k\\\": [1, 2]}\";", || text.clone());
+    let (a, b) = app.sci.selection();
+    app.sci.set_sel(a, b);
+    app.run_command(TOOL_JSON_UNESCAPE);
+    t.check("unescape JSON string", app.sci.text() == "data = {\"k\": [1, 2]};", || app.sci.text());
+
+    // Conversions and schema generation open new documents.
+    set_doc_text(app, "{\"name\": \"demo\", \"ports\": [80, 443]}");
+    let docs = app.docs.len();
+    app.run_command(TOOL_JSON_TO_YAML);
+    let yaml = app.sci.text();
+    t.check("JSON to YAML opens a YAML document", app.docs.len() == docs + 1 && app.current_doc().lang == "yaml" && yaml == "name: demo\nports:\n  - 80\n  - 443\n", || format!("{} {yaml:?}", app.current_doc().lang));
+    app.run_command(TOOL_YAML_TO_JSON);
+    let json = app.sci.text();
+    t.check("YAML to JSON", app.current_doc().lang == "json" && crate::jsontools::json_value(&json).ok() == Some(serde_json::json!({"name": "demo", "ports": [80, 443]})), || json.clone());
+    app.run_command(TOOL_JSON_SCHEMA_GENERATE);
+    let schema_text = app.sci.text();
+    let schema = crate::jsontools::json_value(&schema_text).unwrap_or_default();
+    t.check("generate JSON schema", schema["properties"]["ports"]["items"]["type"] == "integer" && schema["required"] == serde_json::json!(["name", "ports"]), || schema_text.clone());
+    for _ in 0..3 {
+        let i = app.cur;
+        app.close_doc_silently(i);
+    }
+
+    // Schema problems go to the results panel and select the bad value.
+    app.new_doc();
+    set_doc_text(app, "{\n  \"name\": \"demo\",\n  \"ports\": [80, \"x\"]\n}\n");
+    let n = app.json_schema_check_for_test(false, &schema);
+    let sel = app.sci.selected_text();
+    let report = app.results.text();
+    t.check("schema validation reports problems", n == Ok(1) && sel == "\"x\"" && report.contains("Line 3: $.ports[1]:"), || format!("{n:?} {sel:?} {report:?}"));
+    set_doc_text(app, "name: demo\nports:\n  - 80\n  - 443\n");
+    let n = app.json_schema_check_for_test(true, &schema);
+    t.check("YAML valid against schema", n == Ok(0), || format!("{n:?}"));
+    set_doc_text(app, "name: demo\nports:\n  - 80\n  - nope\n");
+    let n = app.json_schema_check_for_test(true, &schema);
+    let sel = app.sci.selected_text();
+    t.check("YAML schema problem located", n == Ok(1) && sel == "nope", || format!("{n:?} {sel:?}"));
+
+    // YAML formatting.
+    set_doc_text(app, "b:   [p,  q]\na: {x: 1}\n");
+    app.run_command(TOOL_YAML_SORT);
+    let text = app.sci.text();
+    t.check("YAML sort keys", text == "a:\n  x: 1\nb:\n  - p\n  - q\n", || text.clone());
+    let i = app.cur;
+    app.close_doc_silently(i);
 }
 
 /// View ▸ Markdown Preview renders the current Markdown document (with

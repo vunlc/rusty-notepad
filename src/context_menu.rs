@@ -51,7 +51,7 @@ pub fn ensure_user_file() -> PathBuf {
 /// FNV-1a hashes of the built-in contextMenu.xml of earlier versions. A
 /// user file that still matches one of them was never edited, so it is
 /// replaced by the current default (which gains new commands).
-const OLD_DEFAULT_HASHES: &[u64] = &[0xd1b8_8447_1272_ac12, 0x1420_7eac_80d9_60a8];
+const OLD_DEFAULT_HASHES: &[u64] = &[0xd1b8_8447_1272_ac12, 0x1420_7eac_80d9_60a8, 0xcc05_3c22_0a1b_f705];
 
 fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
@@ -462,6 +462,8 @@ mod tests {
         assert!(!items.iter().any(|i| i.folder == "Plugin commands"));
         assert!(items.iter().any(|i| i.source == Source::Menu { entry: "View".into(), item: "Hide lines".into() }));
         assert!(items.iter().any(|i| i.source == Source::Menu { entry: "View".into(), item: "Markdown Preview".into() }));
+        assert_eq!(items.iter().filter(|i| i.folder == "JSON").count(), 12);
+        assert_eq!(items.iter().filter(|i| i.folder == "YAML").count(), 8);
     }
 
     #[test]

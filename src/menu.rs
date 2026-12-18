@@ -612,6 +612,38 @@ pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate)
         m.item("Generate…", base).item("Generate from files…", base + 1).item("Generate from selection into clipboard", base + 2);
         tools.sub(name, &m);
     }
+    tools.sep();
+    let json = MenuBuilder::new(mtm, "JSON");
+    json.item("Format JSON", TOOL_JSON_FORMAT)
+        .item("Compress JSON", TOOL_JSON_COMPRESS)
+        .item("Sort JSON Keys", TOOL_JSON_SORT)
+        .sep()
+        .item("Validate JSON", TOOL_JSON_VALIDATE)
+        .item("Validate JSON Against Schema…", TOOL_JSON_SCHEMA_VALIDATE)
+        .item("Generate JSON Schema", TOOL_JSON_SCHEMA_GENERATE)
+        .sep()
+        .item("Copy JSON Path", TOOL_JSON_COPY_PATH)
+        .item("Copy JSON Pointer", TOOL_JSON_COPY_POINTER)
+        .item("Go to JSON Path…", TOOL_JSON_GOTO_PATH)
+        .sep()
+        .item("Escape as JSON String", TOOL_JSON_ESCAPE)
+        .item("Unescape JSON String", TOOL_JSON_UNESCAPE)
+        .sep()
+        .item("Convert JSON to YAML", TOOL_JSON_TO_YAML);
+    tools.sub("JSON", &json);
+    let yaml = MenuBuilder::new(mtm, "YAML");
+    yaml.item("Format YAML", TOOL_YAML_FORMAT)
+        .item("Sort YAML Keys", TOOL_YAML_SORT)
+        .sep()
+        .item("Validate YAML", TOOL_YAML_VALIDATE)
+        .item("Validate YAML Against Schema…", TOOL_YAML_SCHEMA_VALIDATE)
+        .item("Generate JSON Schema from YAML", TOOL_YAML_SCHEMA_GENERATE)
+        .sep()
+        .item("Copy YAML Path", TOOL_YAML_COPY_PATH)
+        .item("Go to YAML Path…", TOOL_YAML_GOTO_PATH)
+        .sep()
+        .item("Convert YAML to JSON", TOOL_YAML_TO_JSON);
+    tools.sub("YAML", &yaml);
     bar.sub("Tools", &tools);
 
     // --- Macro -----------------------------------------------------------

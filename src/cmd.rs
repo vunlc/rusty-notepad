@@ -290,6 +290,30 @@ pub const MACRO_DELETE: isize = 705;
 /// Tools ▸ MD5 / SHA-1 / SHA-256 / SHA-512: base + algo*3 + (0 generate,
 /// 1 from files, 2 selection to clipboard)
 pub const TOOL_HASH_BASE: isize = 1300;
+// Tools ▸ JSON
+pub const TOOL_JSON_FORMAT: isize = 1320;
+pub const TOOL_JSON_COMPRESS: isize = 1321;
+pub const TOOL_JSON_SORT: isize = 1322;
+pub const TOOL_JSON_VALIDATE: isize = 1323;
+pub const TOOL_JSON_SCHEMA_VALIDATE: isize = 1324;
+pub const TOOL_JSON_SCHEMA_GENERATE: isize = 1325;
+pub const TOOL_JSON_COPY_PATH: isize = 1326;
+pub const TOOL_JSON_COPY_POINTER: isize = 1327;
+pub const TOOL_JSON_GOTO_PATH: isize = 1328;
+pub const TOOL_JSON_ESCAPE: isize = 1329;
+pub const TOOL_JSON_UNESCAPE: isize = 1330;
+pub const TOOL_JSON_TO_YAML: isize = 1331;
+// Tools ▸ YAML
+pub const TOOL_YAML_FORMAT: isize = 1340;
+pub const TOOL_YAML_SORT: isize = 1341;
+pub const TOOL_YAML_VALIDATE: isize = 1342;
+pub const TOOL_YAML_SCHEMA_VALIDATE: isize = 1343;
+pub const TOOL_YAML_SCHEMA_GENERATE: isize = 1344;
+pub const TOOL_YAML_COPY_PATH: isize = 1345;
+pub const TOOL_YAML_GOTO_PATH: isize = 1346;
+pub const TOOL_YAML_TO_JSON: isize = 1347;
+/// All JSON/YAML tool commands.
+pub const TOOL_JSON_YAML_RANGE: std::ops::Range<isize> = 1320..1350;
 
 
 /// Window ▸ Sort By: +0 name A-Z, +1 name Z-A, +2 path A-Z, +3 path Z-A,

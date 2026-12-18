@@ -68,5 +68,26 @@ https://npp-user-manual.org/docs/config-files/#the-context-menu-contextmenu-xml
 		<Item MenuEntryName="View" MenuItemName="Hide lines"/>
 		<Item id="0"/>
 		<Item MenuEntryName="View" MenuItemName="Markdown Preview"/>
+		<Item id="0"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Format JSON"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Compress JSON"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Sort JSON Keys"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Validate JSON"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Validate JSON Against Schema…"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Generate JSON Schema"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Copy JSON Path"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Copy JSON Pointer"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Go to JSON Path…"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Escape as JSON String"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Unescape JSON String"/>
+		<Item FolderName="JSON" MenuEntryName="Tools" MenuItemName="Convert JSON to YAML"/>
+		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Format YAML"/>
+		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Sort YAML Keys"/>
+		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Validate YAML"/>
+		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Validate YAML Against Schema…"/>
+		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Generate JSON Schema from YAML"/>
+		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Copy YAML Path"/>
+		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Go to YAML Path…"/>
+		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Convert YAML to JSON"/>
 	</ScintillaContextMenu>
 </NotepadPlus>

@@ -334,6 +334,10 @@ pub struct App {
     /// User Defined Languages (built-in samples + user folder).
     pub udls: Vec<crate::udl::UserLang>,
     pub incsearch: Option<crate::incsearch::IncSearchBar>,
+    /// Tools ▸ JSON/YAML: the schema file used last, and the last path
+    /// typed in "Go to … Path".
+    pub last_schema: Option<PathBuf>,
+    pub last_data_path: String,
 }
 
 impl App {
@@ -452,6 +456,8 @@ impl App {
             find_char_range_last: "128-255".into(),
             udls: Vec::new(),
             incsearch: None,
+            last_schema: None,
+            last_data_path: String::new(),
         };
         app.init_editor();
         app.init_results_view();

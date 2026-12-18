@@ -17,6 +17,8 @@ mod encoding;
 mod extras;
 mod find;
 mod incsearch;
+mod jsoncmd;
+mod jsontools;
 mod functionlist;
 mod lang_table;
 mod langs;

@@ -434,6 +434,7 @@ impl App {
             }
 
             // ---------------- Tools ----------------
+            _ if TOOL_JSON_YAML_RANGE.contains(&id) => self.json_yaml_command(id),
             _ if (TOOL_HASH_BASE..TOOL_HASH_BASE + 12).contains(&id) => {
                 let n = (id - TOOL_HASH_BASE) as usize;
                 self.hash_tool(n / 3, n % 3);

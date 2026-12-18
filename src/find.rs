@@ -824,9 +824,16 @@ impl App {
                 folds.push((SC_FOLDLEVELBASE + 2) as isize);
             }
         }
+        self.fill_results(&text, styles, targets, &folds);
+        total
+    }
+
+    /// Put prepared text, styles, click targets and fold levels into the
+    /// results panel and show it.
+    fn fill_results(&mut self, text: &str, styles: Vec<(usize, usize, i32)>, targets: Vec<Option<ResultTarget>>, folds: &[isize]) {
         let r = &self.results;
         r.send(SCI_SETREADONLY, 0, 0);
-        r.set_text(&text);
+        r.set_text(text);
         r.send(SCI_STARTSTYLING, 0, 0);
         r.send(SCI_SETSTYLING, text.len(), SCE_SEARCHRESULT_DEFAULT as isize);
         for (start, len, style) in styles {
@@ -844,7 +851,41 @@ impl App {
             self.results_visible = true;
             self.layout();
         }
-        total
+    }
+
+    /// A list of problems in the current document (e.g. schema validation
+    /// errors) in the results panel; each line jumps to its range.
+    pub(crate) fn show_problem_report(&mut self, header: &str, problems: &[(usize, usize, String)]) {
+        let mut text = String::new();
+        let mut styles: Vec<(usize, usize, i32)> = Vec::new();
+        let mut targets: Vec<Option<ResultTarget>> = Vec::new();
+        let mut folds: Vec<isize> = Vec::new();
+        styles.push((0, header.len(), SCE_SEARCHRESULT_SEARCH_HEADER as i32));
+        text.push_str(header);
+        text.push('\n');
+        targets.push(None);
+        folds.push((SC_FOLDLEVELBASE | SC_FOLDLEVELHEADERFLAG) as isize);
+        let (label, doc_id, path) = {
+            let d = self.current_doc();
+            (d.full_name(), d.id, d.path.clone())
+        };
+        let n = problems.len();
+        let file_line = format!("  {label} ({n} problem{})", if n == 1 { "" } else { "s" });
+        styles.push((text.len(), file_line.len(), SCE_SEARCHRESULT_FILE_HEADER as i32));
+        text.push_str(&file_line);
+        text.push('\n');
+        targets.push(None);
+        folds.push((SC_FOLDLEVELBASE + 1) as isize | SC_FOLDLEVELHEADERFLAG as isize);
+        for (start, end, msg) in problems {
+            let prefix = format!("\tLine {}: ", self.sci.line_from_pos(*start) + 1);
+            styles.push((text.len(), prefix.len(), SCE_SEARCHRESULT_LINE_NUMBER as i32));
+            text.push_str(&prefix);
+            text.push_str(&msg.replace(['\n', '\r'], " "));
+            text.push('\n');
+            targets.push(Some(ResultTarget { doc_id: Some(doc_id), path: path.clone(), start: *start, end: *end }));
+            folds.push((SC_FOLDLEVELBASE + 2) as isize);
+        }
+        self.fill_results(&text, styles, targets, &folds);
     }
 
     pub fn goto_result_line(&mut self, line: usize) {

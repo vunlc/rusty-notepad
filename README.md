@@ -33,6 +33,8 @@ Notepad++ is built on the Scintilla editing component and is Windows-only. This 
 | Editing extras | Multi-select all/next (with case/whole-word variants), undo/skip a selection, Begin/End Select (also in column mode), Paste HTML/RTF, copy/cut/paste binary content, redact selection, sort by locale and length, read-only for all documents, the file system's locked attribute |
 | View extras | Post-It and Distraction Free modes, hide lines, non-printing and Unicode control characters, wrap symbol, right-to-left text, Monitoring (`tail -f`), view in browser, pinned and coloured tabs, go to tab 1–9 |
 | Tools | MD5 / SHA-1 / SHA-256 / SHA-512 of text, files or the selection |
+| JSON tools | **Tools ▸ JSON** (also in the editor's right-click menu): format, compress, sort keys, validate (error position, duplicate-key warnings), validate against a JSON Schema (drafts 4 – 2020-12; problems listed in the results panel, click to jump), generate a JSON Schema from data, copy the JSONPath / JSON Pointer at the caret, go to a path, escape/unescape a JSON string, convert to YAML. Formatting keeps numbers, escapes and key order exactly as written, and uses the document's indentation |
+| YAML tools | **Tools ▸ YAML** (also in the right-click menu): format, sort keys, validate, validate against a JSON Schema, generate a JSON Schema, copy the path at the caret, go to a path, convert to JSON. Multi-document files are supported; formatting rewrites the YAML from its data, so it warns first when the file has comments |
 | Settings | Preferences, Style Configurator, Shortcut Mapper, editable right-click menu (`contextMenu.xml`), import of themes and UDLs, menus in any of Notepad++'s ~90 languages (`nativeLang`) |
 | Printing | Print and Print Now (the selection if there is one), with syntax colours, Scintilla's colour modes, line numbers and a header/footer with Notepad++'s variables (**Settings ▸ Print Settings…**) |
 | Other | Detects files changed or deleted by other programs (asks to reload), Window ▸ Windows… and Sort By, dark theme switches the window to dark appearance |
@@ -114,6 +116,7 @@ macOS conventions replace Notepad++'s Ctrl-based shortcuts where the two conflic
 | `WinControls/Grid/ShortcutMapper.cpp`, `ContextMenu.cpp` | `shortcuts.rs`, `context_menu.rs` |
 | `FindIncrementDlg`, `RunMacroDlg`, `WindowsDlg` | `incsearch.rs`, `tools.rs` |
 | — (new: Markdown Preview) | `markdown.rs` (pulldown-cmark + ammonia), `mdpreview.rs` (WKWebView panel) |
+| — (new: JSON / YAML tools) | `jsontools.rs` (JSON parser with positions, yaml-rust2, boon for JSON Schema), `jsoncmd.rs` (commands) |
 | Remaining Edit/Search/View/Tools commands (`NppCommands.cpp`) | `extras.rs` |
 
 `src/scintilla_consts.rs` and `src/lang_table.rs` are generated from `Scintilla.h`/`SciLexer.h` and from Notepad++'s `_langNameInfoArray`.
