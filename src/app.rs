@@ -228,6 +228,7 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
     app.startup();
     app.restore_panels();
     APP.with(|cell| *cell.borrow_mut() = Some(app));
+    crate::context_menu::install_monitor();
     let pending: Vec<PathBuf> = PENDING_OPEN.with(|p| std::mem::take(&mut *p.borrow_mut()));
     with_app(|a| {
         if !pending.is_empty() {
@@ -2050,6 +2051,8 @@ impl App {
             }
         }
         crate::localization::refresh_menu(menu);
+        // Rebuilt items get their Shortcut Mapper overrides back.
+        crate::shortcuts::apply_to_menu(menu, &self.settings.shortcuts);
     }
 
     pub fn validate_menu_item(&mut self, item: &NSMenuItem) -> bool {
@@ -2330,6 +2333,8 @@ fn init_editor_view(s: &Sci) {
     s.send(SCI_AUTOCSETIGNORECASE, 1, 0);
     s.send(SCI_AUTOCSETMAXHEIGHT, 10, 0);
     s.send(SCI_SETMARGINS, 4, 0);
+    // The editor popup comes from contextMenu.xml (context_menu.rs).
+    s.send(SCI_USEPOPUP, SC_POPUP_NEVER as usize, 0);
 
     // Margins
     s.send(SCI_SETMARGINTYPEN, MARGIN_LINENUM, SC_MARGIN_NUMBER as isize);

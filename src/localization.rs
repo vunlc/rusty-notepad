@@ -840,6 +840,12 @@ fn original_item_title(item: &NSMenuItem) -> String {
     })
 }
 
+/// The English (untranslated) title of a menu item, e.g. for resolving
+/// contextMenu.xml `MenuEntryName` / `MenuItemName` values.
+pub fn english_title(item: &NSMenuItem) -> String {
+    original_item_title(item)
+}
+
 fn original_menu_title(menu: &NSMenu) -> String {
     let key = menu as *const NSMenu as usize;
     MENU_ORIGINALS.with(|m| {
