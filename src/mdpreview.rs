@@ -102,23 +102,27 @@ fn open_link(url: &str) {
         return;
     }
     let Some(path) = markdown::path_from_file_url(url) else { return };
-    if !path.exists() {
-        return;
-    }
-    if path.is_dir() || is_binary_ext(&path) {
-        NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())));
+    let Ok(meta) = std::fs::metadata(&path) else { return };
+    let file_url = || NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    if meta.is_dir() {
+        // Folders, and packages such as .app bundles, are only revealed in
+        // Finder: a link in a document must never launch a program.
+        NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&objc2_foundation::NSArray::from_retained_slice(&[file_url()]));
+    } else if is_viewable_ext(&path) {
+        // Documents macOS shows in a viewer (Preview, Quick Look apps).
+        NSWorkspace::sharedWorkspace().openURL(&file_url());
     } else {
+        // Anything else, scripts and executables included, opens as text.
         with_app(|a| a.open_paths(&[path.clone()]));
     }
 }
 
-fn is_binary_ext(p: &Path) -> bool {
+/// Non-text documents handed to their viewer app. Deliberately excludes
+/// anything executable or installable (.app, .dmg, .pkg, archives, …).
+fn is_viewable_ext(p: &Path) -> bool {
     let e = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    [
-        "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "heic", "pdf", "zip", "gz", "dmg", "app", "mp3", "mp4",
-        "mov", "wav", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers",
-    ]
-    .contains(&e.as_str())
+    ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "heic", "pdf", "mp3", "mp4", "mov", "wav", "m4a"]
+        .contains(&e.as_str())
 }
 
 impl MdPreview {
