@@ -186,6 +186,13 @@ pub fn dispatch(id: isize) {
 pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
     let nsapp = NSApplication::sharedApplication(mtm);
     nsapp.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    // Application icon (also when run unbundled with `cargo run`).
+    {
+        let data = objc2_foundation::NSData::with_bytes(include_bytes!("../resources/AppIcon.icns"));
+        if let Some(img) = objc2_app_kit::NSImage::initWithData(<objc2_app_kit::NSImage as objc2::AnyThread>::alloc(), &data) {
+            unsafe { nsapp.setApplicationIconImage(Some(&img)) };
+        }
+    }
     let menus = menu::build_main_menu(mtm, delegate);
     let mut app = App::new(mtm, menus);
     if let Some(dir) = crate::selftest::selftest_dir() {

@@ -75,10 +75,35 @@ fn main() {
     cocoa.files(sources(&sci.join("cocoa"), "mm"));
     cocoa.compile("scintilla_cocoa");
 
+    embed_resources();
+
     for fw in ["Cocoa", "QuartzCore", "CoreText", "CoreGraphics", "Foundation", "AppKit"] {
         println!("cargo:rustc-link-lib=framework={fw}");
     }
     println!("cargo:rustc-link-lib=c++");
     // Keep the Objective-C classes (ScintillaView) from the static library.
     println!("cargo:rustc-link-arg=-ObjC");
+}
+
+/// Embed the Notepad++ data directories (function list parsers, auto
+/// completion APIs, translations, user defined languages) into the binary
+/// as a table of (relative path, bytes).
+fn embed_resources() {
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("embedded.rs");
+    let root = std::fs::canonicalize("resources").expect("resources dir");
+    let mut entries = Vec::new();
+    for dir in ["functionList", "autoCompletion", "nativeLang", "userDefineLangs"] {
+        let d = root.join(dir);
+        println!("cargo:rerun-if-changed=resources/{dir}");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&d)
+            .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file()).collect())
+            .unwrap_or_default();
+        files.sort();
+        for f in files {
+            let rel = format!("{dir}/{}", f.file_name().unwrap().to_string_lossy());
+            entries.push(format!("    ({rel:?}, include_bytes!({:?})),", f.to_string_lossy()));
+        }
+    }
+    let code = format!("pub static FILES: &[(&str, &[u8])] = &[\n{}\n];\n", entries.join("\n"));
+    std::fs::write(out, code).unwrap();
 }

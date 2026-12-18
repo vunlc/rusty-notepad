@@ -8,6 +8,8 @@
 	<string>Rusty Notepad</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.vunlc.rusty-notepad</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>rusty-notepad</string>
 	<key>CFBundlePackageType</key>

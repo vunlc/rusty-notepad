@@ -9,6 +9,7 @@ mod cmd;
 mod commands;
 mod config;
 mod dialogs;
+mod embedded;
 mod encoding;
 mod find;
 mod lang_table;
