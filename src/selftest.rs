@@ -328,6 +328,57 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     t.check("theme applied (dark background)", app.theme.is_dark() && bg != 0xFFFFFF, || format!("{bg:#x}"));
     app.run_command(THEME_BASE);
 
+    // --- shortcut mapper overrides --------------------------------------
+    fn find_tag(menu: &objc2_app_kit::NSMenu, tag: isize) -> Option<objc2::rc::Retained<objc2_app_kit::NSMenuItem>> {
+        (0..menu.numberOfItems()).filter_map(|i| menu.itemAtIndex(i)).find_map(|it| match it.submenu() {
+            Some(sub) => find_tag(&sub, tag),
+            None if it.tag() == tag => Some(it),
+            None => None,
+        })
+    }
+    let key_of = |app: &App| {
+        find_tag(&app.menus.bar, FILE_NEW).map(|it| (it.keyEquivalent().to_string(), crate::shortcuts::mods_from_flags(it.keyEquivalentModifierMask())))
+    };
+    let before = key_of(app);
+    app.settings.shortcuts.insert(FILE_NEW, "Ctrl+Alt+F9".into());
+    app.apply_shortcuts();
+    let after = key_of(app);
+    t.check("shortcut override applied to menu", after == Some(("\u{F70C}".into(), crate::menu::CTRL | crate::menu::OPT)), || format!("{after:?}"));
+    app.settings.shortcuts.insert(FILE_NEW, String::new());
+    app.apply_shortcuts();
+    let removed = key_of(app);
+    t.check("shortcut removed", removed.as_ref().is_some_and(|k| k.0.is_empty()), || format!("{removed:?}"));
+    app.settings.shortcuts.remove(&FILE_NEW);
+    app.apply_shortcuts();
+    t.check("original shortcut restored", key_of(app) == before && before.as_ref().is_some_and(|k| k.0 == "n"), || format!("{:?}", key_of(app)));
+
+    // --- editor context menu (contextMenu.xml) ----------------------------
+    let p = crate::context_menu::ensure_user_file();
+    t.check("contextMenu.xml created", std::fs::read_to_string(&p).is_ok_and(|s| s == crate::context_menu::DEFAULT_XML), || p.display().to_string());
+    match app.build_context_menu() {
+        Some(m) => {
+            let titles: Vec<String> = (0..m.numberOfItems()).filter_map(|i| m.itemAtIndex(i)).map(|i| i.title().to_string()).collect();
+            let has_cmd = find_tag(&m, EDIT_UPPER).is_some() && find_tag(&m, SEARCH_MARK_ONE_BASE + 5).is_some();
+            let folder = (0..m.numberOfItems()).filter_map(|i| m.itemAtIndex(i)).find_map(|i| i.submenu().filter(|s| s.title().to_string() == "Style all occurrences of token"));
+            t.check(
+                "context menu built from default XML",
+                titles.first().map(String::as_str) == Some("Cut") && titles.iter().any(|t| t == "Hide Lines") && has_cmd && folder.is_some_and(|f| f.numberOfItems() == 5),
+                || format!("{titles:?}"),
+            );
+        }
+        None => t.check("context menu built from default XML", false, || "no menu".into()),
+    }
+    std::fs::write(&p, r#"<NotepadPlus><ScintillaContextMenu><Item id="0"/><Item FolderName="Mine" MenuEntryName="edit" MenuItemName="lowercase" ItemNameAs="lower it"/><Item id="41001"/></ScintillaContextMenu></NotepadPlus>"#).unwrap();
+    let custom = app.build_context_menu().map(|m| {
+        (0..m.numberOfItems()).filter_map(|i| m.itemAtIndex(i)).map(|i| (i.title().to_string(), i.submenu().and_then(|s| s.itemAtIndex(0)).map(|x| x.title().to_string()))).collect::<Vec<_>>()
+    });
+    t.check(
+        "user contextMenu.xml re-read (folder, ItemNameAs, id)",
+        custom == Some(vec![("Mine".into(), Some("lower it".into())), ("New".into(), None)]),
+        || format!("{custom:?}"),
+    );
+    let _ = std::fs::remove_file(&p);
+
     eprintln!("{} passed, {} failed", t.passed, t.failures.len());
     if t.failures.is_empty() {
         0

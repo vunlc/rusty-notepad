@@ -20,7 +20,7 @@ pub const CTRL: u8 = 8;
 #[derive(Default, Clone, Copy)]
 pub struct Mods(pub u8);
 
-fn flags(m: Mods) -> NSEventModifierFlags {
+pub fn flags(m: Mods) -> NSEventModifierFlags {
     let mut f = NSEventModifierFlags(0);
     if m.0 & CMD != 0 {
         f |= NSEventModifierFlags::Command;

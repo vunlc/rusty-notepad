@@ -450,8 +450,9 @@ impl App {
                 self.reload_udls();
             }
             SETTINGS_EDIT_CONTEXT_MENU => {
-                let p = crate::context_menu::user_file();
+                let p = crate::context_menu::ensure_user_file();
                 self.open_paths(&[p]);
+                self.set_status_message("contextMenu.xml changes apply at the next right-click in the editor");
             }
             SETTINGS_OPEN_PLUGINS_DIR => {
                 let d = crate::plugins_host::plugins_dir();
