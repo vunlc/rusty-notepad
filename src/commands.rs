@@ -591,6 +591,7 @@ impl App {
     }
 
     pub fn set_language(&mut self, name: &str) {
+        self.docs[self.cur].udl = None;
         self.docs[self.cur].lang = name.to_string();
         self.apply_language();
         self.plugin_notify(crate::plugins::nppm::NPPN_LANGCHANGED);

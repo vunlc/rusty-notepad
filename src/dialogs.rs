@@ -516,6 +516,45 @@ impl Form {
         self.controls.len() - 1
     }
 
+    /// Several checkboxes side by side on one row; returns their indices.
+    pub fn checks_row(&mut self, items: &[(&str, bool)]) -> Vec<usize> {
+        let w = self.width / items.len().max(1) as f64;
+        let mut views = Vec::new();
+        let mut ids = Vec::new();
+        for (i, (title, on)) in items.iter().enumerate() {
+            let b = checkbox(self.mtm, title, *on, rect(w * i as f64, 0.0, w - 4.0, 20.0));
+            views.push(vw(&b));
+            self.controls.push(Control::Check(b));
+            ids.push(self.controls.len() - 1);
+        }
+        self.rows.push((24.0, views));
+        ids
+    }
+
+    /// Several labelled colour wells side by side on one row; returns
+    /// their indices.
+    pub fn colors_row(&mut self, items: &[(&str, Option<u32>)]) -> Vec<usize> {
+        let w = self.width / items.len().max(1) as f64;
+        let lw = (w - 66.0).min(self.label_width).max(0.0);
+        let mut views = Vec::new();
+        let mut ids = Vec::new();
+        for (i, (lbl, c)) in items.iter().enumerate() {
+            let x = w * i as f64;
+            let l = label(self.mtm, lbl, rect(x, 2.0, lw - 6.0, 20.0));
+            views.push(vw(&l));
+            let well = NSColorWell::new(self.mtm);
+            if let Some(c) = c {
+                well.setColor(&crate::styles::ns_color(*c));
+            }
+            well.setFrame(rect(x + lw, 0.0, 60.0, 24.0));
+            views.push(vw(&well));
+            self.controls.push(Control::Color(well));
+            ids.push(self.controls.len() - 1);
+        }
+        self.rows.push((30.0, views));
+        ids
+    }
+
     /// Run `f` when control `i` fires its action.
     pub fn on_change(&mut self, i: usize, f: impl Fn() + 'static) {
         let t = ClosureTarget::new(self.mtm, f);

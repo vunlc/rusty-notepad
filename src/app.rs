@@ -211,6 +211,7 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
     }
     let menus = menu::build_main_menu(mtm, delegate);
     let mut app = App::new(mtm, menus);
+    app.reload_udls();
     if let Some(dir) = crate::selftest::selftest_dir() {
         // Non-interactive end-to-end test: never touches the user's session.
         app.settings = Settings::default();
@@ -659,6 +660,9 @@ impl App {
 
     /// Attach the lexer and keyword lists for the current document.
     pub fn apply_language(&mut self) {
+        if self.apply_udl_language() {
+            return;
+        }
         let lang = self.docs[self.cur].lang.clone();
         self.docs[self.cur].lexer_set = true;
         let info = langs::info(&lang);
@@ -722,6 +726,8 @@ impl App {
     pub fn apply_styles(&mut self) {
         let lang = self.docs.get(self.cur).map(|d| d.lang.clone()).unwrap_or_else(|| "normal".into());
         apply_theme_to(&self.sci, &self.theme, &self.settings, &lang);
+        let udl = self.docs.get(self.cur).and_then(|d| d.udl.as_deref());
+        crate::udl_ui::apply_udl_styles(&self.sci, &self.theme, &self.udls, udl);
         self.line_num_digits = 0;
         self.update_line_number_width();
     }
@@ -739,6 +745,8 @@ impl App {
         if self.is_split() {
             let lang = self.other.docs[self.other.cur].lang.clone();
             apply_theme_to(&self.other.sci, &self.theme, &self.settings, &lang);
+            let udl = self.other.docs[self.other.cur].udl.as_deref();
+            crate::udl_ui::apply_udl_styles(&self.other.sci, &self.theme, &self.udls, udl);
         }
         self.panels_theme_changed();
         self.results.send(SCI_SETMARGINWIDTHN, 0, 0);
@@ -944,11 +952,14 @@ impl App {
         let d = &mut self.docs[idx];
         d.mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
         d.read_only = std::fs::metadata(path).map(|m| m.permissions().readonly()).unwrap_or(false);
-        let lang = self.langs.detect_from_path(path).or_else(|| {
+        // A UDL claiming the extension wins over the built-in languages.
+        let (lang, udl) = self.detect_language_of(path);
+        let lang = lang.or_else(|| {
             let head = self.sci.text_range(0, self.sci.length().min(1024));
             Langs::detect_from_content(&head).map(|s| s.to_string())
         });
         self.docs[idx].lang = lang.unwrap_or_else(|| "normal".into());
+        self.docs[idx].udl = udl;
         self.apply_doc_settings();
         self.apply_language();
         self.settings.push_recent(&path.to_string_lossy());
@@ -1120,8 +1131,10 @@ impl App {
         self.settings.push_recent(&path.to_string_lossy());
         // Re-detect the language for a newly named file.
         if self.docs[idx].lang == "normal" {
-            if let Some(l) = self.langs.detect_from_path(&path) {
+            let (lang, udl) = self.detect_language_of(&path);
+            if let Some(l) = lang {
                 self.docs[idx].lang = l;
+                self.docs[idx].udl = udl;
                 if idx == self.cur {
                     self.apply_language();
                 }
@@ -1301,7 +1314,10 @@ impl App {
         }
         let s = &self.sci;
         let d = &self.docs[self.cur];
-        let lang = langs::info(&d.lang).map(|i| i.long).unwrap_or("Normal text file");
+        let lang = match &d.udl {
+            Some(u) => format!("User Defined language file - {u}"),
+            None => langs::info(&d.lang).map(|i| i.long).unwrap_or("Normal text file").to_string(),
+        };
         let len = s.length();
         let lines = s.line_count();
         let pos = s.current_pos();
@@ -1322,7 +1338,7 @@ impl App {
             format!("Pos: {}", pos + 1)
         };
         let set = |f: &NSTextField, t: &str| f.setStringValue(&NSString::from_str(t));
-        set(&self.status.lang, lang);
+        set(&self.status.lang, &lang);
         set(&self.status.size, &format!("length: {}    lines: {}", len, lines));
         set(&self.status.pos, &format!("Ln: {}    Col: {}    {}", line + 1, col + 1, sel));
         set(&self.status.eol, d.eol.display_name());
@@ -1737,7 +1753,11 @@ impl App {
                 self.docs[i].eol = eol;
                 self.sci.send(SCI_SETEOLMODE, eol.sci_mode(), 0);
             }
-            if !f.lang.is_empty() && langs::info(&f.lang).is_some() {
+            if let Some(u) = f.udl.as_ref().filter(|u| crate::udl::find_by_name(&self.udls, u).is_some()) {
+                self.docs[i].udl = Some(u.clone());
+                self.docs[i].lang = "udf".into();
+            } else if !f.lang.is_empty() && f.lang != "udf" && langs::info(&f.lang).is_some() {
+                self.docs[i].udl = None;
                 self.docs[i].lang = f.lang.clone();
             }
             self.docs[i].read_only = f.read_only || self.docs[i].read_only;
@@ -1825,6 +1845,7 @@ impl App {
                 untitled_name: if d.path.is_none() { Some(d.untitled.clone()) } else { None },
                 backup,
                 lang: d.lang.clone(),
+                udl: d.udl.clone(),
                 encoding: d.encoding.id(),
                 eol: Some(d.eol),
                 first_visible_line: d.state.first_line,

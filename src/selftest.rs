@@ -161,6 +161,9 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
         Err(e) => t.check("open python file", false, || e),
     }
 
+    // --- user defined languages ------------------------------------------
+    udl_checks(app, &mut t, dir);
+
     // --- tabs keep their own text and state ------------------------------
     let a = dir.join("a.txt");
     let b = dir.join("b.txt");
@@ -330,6 +333,86 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
         0
     } else {
         1
+    }
+}
+
+fn lexer_name(app: &App) -> String {
+    let n = app.sci.send(SCI_GETLEXERLANGUAGE, 0, 0).max(0) as usize;
+    let mut buf = vec![0u8; n + 1];
+    app.sci.send(SCI_GETLEXERLANGUAGE, 0, buf.as_mut_ptr() as isize);
+    String::from_utf8_lossy(&buf[..n]).into_owned()
+}
+
+/// Opening a file whose extension belongs to a built-in UDL sample selects
+/// the UDL ("user" lexer, UDL styles); switching tabs, the Language menu,
+/// the UDL menu and sessions keep / change it.
+fn udl_checks(app: &mut App, t: &mut T, dir: &Path) {
+    const MD: &str = "Markdown (preinstalled)";
+    t.check("built-in UDL samples loaded", crate::udl::find_by_name(&app.udls, MD).is_some(), || format!("{} UDLs", app.udls.len()));
+    let md = dir.join("notes.md");
+    std::fs::write(&md, "# Title\nsome text\n").unwrap();
+    let plain = dir.join("plain.txt");
+    std::fs::write(&plain, "plain\n").unwrap();
+    if let Err(e) = app.open_file(&md) {
+        return t.check("open markdown file", false, || e);
+    }
+    let udl = app.current_doc().udl.clone();
+    t.check("UDL detected from extension", udl.as_deref() == Some(MD), || format!("{udl:?} / {}", app.current_doc().lang));
+    t.check("UDL doc language is udf", app.current_doc().lang == "udf", || app.current_doc().lang.clone());
+    t.check("UDL selects the user lexer", lexer_name(app) == "user", || lexer_name(app));
+    app.sci.send(SCI_COLOURISE, 0, -1);
+    let style = app.sci.send(SCI_GETSTYLEAT, 0, 0) as usize;
+    t.check("UDL lexer styles a line comment", style == crate::udl::SCE_USER_STYLE_COMMENTLINE, || format!("style {style}"));
+    let comment_fg = |app: &App| app.sci.send(SCI_STYLEGETFORE, crate::udl::SCE_USER_STYLE_COMMENT, 0);
+    t.check("UDL styles applied", comment_fg(app) == 0x808080, || format!("{:#x}", comment_fg(app)));
+    app.update_status();
+    let status = app.status.lang.stringValue().to_string();
+    t.check("status bar names the UDL", status == format!("User Defined language file - {MD}"), || status.clone());
+
+    // Another tab and back: lexer stays with the document, styles come back.
+    let _ = app.open_file(&plain);
+    t.check("plain file has no UDL", app.current_doc().udl.is_none() && lexer_name(app) != "user", || lexer_name(app));
+    if let Some(i) = app.find_doc_by_path(&md) {
+        app.switch_to(i);
+    }
+    t.check("UDL kept after switching tabs", lexer_name(app) == "user" && comment_fg(app) == 0x808080, || format!("{} {:#x}", lexer_name(app), comment_fg(app)));
+
+    // Session save keeps the UDL name.
+    let session = app.build_session(false);
+    let saved = session.files.iter().find(|f| f.path.as_deref() == Some(&*md.to_string_lossy())).and_then(|f| f.udl.clone());
+    t.check("session stores the UDL", saved.as_deref() == Some(MD), || format!("{saved:?}"));
+
+    // A normal language from the Language menu clears the UDL...
+    app.run_command(LANG_NONE);
+    t.check("Language menu clears the UDL", app.current_doc().udl.is_none() && lexer_name(app) != "user", || format!("{:?} {}", app.current_doc().udl, lexer_name(app)));
+    // ...and the UDL menu sets it again.
+    let ui = app.udls.iter().position(|u| u.name == MD).unwrap_or(0);
+    app.run_command(LANG_UDL_BASE + ui as isize);
+    t.check("UDL menu applies the UDL", app.current_doc().udl.as_deref() == Some(MD) && lexer_name(app) == "user", || format!("{:?} {}", app.current_doc().udl, lexer_name(app)));
+
+    // Session restore applies the stored UDL even to a file it doesn't match.
+    if let Some(i) = app.find_doc_by_path(&plain) {
+        app.close_doc_silently(i);
+    }
+    let restore = crate::config::Session {
+        files: vec![crate::config::SessionFile {
+            path: Some(plain.to_string_lossy().to_string()),
+            lang: "udf".into(),
+            udl: Some(MD.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    app.restore_session(&restore, false);
+    let ok = app.find_doc_by_path(&plain).map(|i| {
+        app.switch_to(i);
+        app.current_doc().udl.as_deref() == Some(MD) && lexer_name(app) == "user"
+    });
+    t.check("session restore applies the UDL", ok == Some(true), || format!("{ok:?}"));
+    for p in [&plain, &md] {
+        if let Some(i) = app.find_doc_by_path(p) {
+            app.close_doc_silently(i);
+        }
     }
 }
 

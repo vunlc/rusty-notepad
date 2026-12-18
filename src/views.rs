@@ -341,6 +341,7 @@ impl App {
             o.encoding = d.encoding;
             o.eol = d.eol;
             o.lang = d.lang.clone();
+            o.udl = d.udl.clone();
             o.mtime = d.mtime;
             o.read_only = d.read_only;
             o.force_dirty = d.force_dirty;

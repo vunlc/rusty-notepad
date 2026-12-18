@@ -188,6 +188,8 @@ pub struct SessionFile {
     /// Snapshot of unsaved content (Notepad++ "session snapshot").
     pub backup: Option<String>,
     pub lang: String,
+    /// User Defined Language of the document (by name).
+    pub udl: Option<String>,
     pub encoding: String,
     pub eol: Option<Eol>,
     pub first_visible_line: usize,
