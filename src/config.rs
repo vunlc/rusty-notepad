@@ -80,7 +80,16 @@ pub struct Settings {
     pub print_line_numbers: bool,
     pub print_header: bool,
     pub print_footer: bool,
+    /// Scintilla SC_PRINT_* mode: 0 = as on screen, 1 = invert, 2 = black
+    /// on white, 3 = colour on white, 4 = colour on white for text styles
+    /// only, 5 = screen colours including the line-number margin.
     pub print_colour_mode: u8,
+    /// Header / footer texts: left, middle, right (Notepad++ variables such
+    /// as $(FULL_CURRENT_PATH) and $(CURRENT_PRINTING_PAGE) are expanded).
+    pub print_header_parts: [String; 3],
+    pub print_footer_parts: [String; 3],
+    // --- Style Configurator: theme name → style key → user override
+    pub style_overrides: std::collections::BTreeMap<String, crate::style_config::StyleOverrides>,
     // --- Misc
     pub multi_instance: bool,
 }
@@ -162,6 +171,9 @@ impl Default for Settings {
             print_header: true,
             print_footer: true,
             print_colour_mode: 0,
+            print_header_parts: ["$(FULL_CURRENT_PATH)".into(), String::new(), "$(SHORT_DATE) $(TIME)".into()],
+            print_footer_parts: [String::new(), "$(CURRENT_PRINTING_PAGE)".into(), String::new()],
+            style_overrides: Default::default(),
             multi_instance: false,
         }
     }

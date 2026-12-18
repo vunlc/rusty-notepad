@@ -379,6 +379,19 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     );
     let _ = std::fs::remove_file(&p);
 
+    // --- Style Configurator overrides --------------------------------------
+    app.set_language("cpp");
+    let ov = crate::style_config::StyleOverride { fg: Some(0x123456), font_style: Some(crate::styles::FONT_ITALIC), ..Default::default() };
+    app.settings.style_overrides.entry("Default".into()).or_default().insert(crate::style_config::lexer_key("cpp", 5), ov);
+    app.apply_styles();
+    let fore = app.sci.send(SCI_STYLEGETFORE, 5, 0);
+    let italic = app.sci.send(SCI_STYLEGETITALIC, 5, 0);
+    t.check("style override applied", fore == 0x563412 && italic == 1, || format!("{fore:#x} italic={italic}"));
+    app.settings.style_overrides.clear();
+    app.apply_styles();
+    let fore = app.sci.send(SCI_STYLEGETFORE, 5, 0);
+    t.check("style override removed", fore != 0x563412, || format!("{fore:#x}"));
+
     eprintln!("{} passed, {} failed", t.passed, t.failures.len());
     if t.failures.is_empty() {
         0

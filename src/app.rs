@@ -2196,23 +2196,32 @@ fn sanitize(name: &str) -> String {
 
 /// Apply a theme's styles for `lang` to a Scintilla view.
 pub fn apply_theme_to(s: &Sci, theme: &Theme, st: &Settings, lang: &str) {
-    let def = theme.global("Default Style");
-    let fg = def.and_then(|d| d.fg).unwrap_or(0x000000);
-    let bg = def.and_then(|d| d.bg).unwrap_or(0xFFFFFF);
+    // Style Configurator overrides (Settings::style_overrides) are merged
+    // over the theme's own values.
+    use crate::style_config::{global_key, lexer_key, merged};
+    let ovs = crate::style_config::overrides_for(st, theme);
+    let ov = |key: String| ovs.and_then(|m| m.get(&key));
+    let def = theme.global("Default Style").map(|d| merged(d, ov(global_key(&d.name))));
+    let fg = def.as_ref().and_then(|d| d.fg).unwrap_or(0x000000);
+    let bg = def.as_ref().and_then(|d| d.bg).unwrap_or(0xFFFFFF);
+    let def_fs = theme.global("Default Style").and_then(|d| ov(global_key(&d.name))).and_then(|o| o.font_style).unwrap_or(0);
     s.style_set_font(STYLE_DEFAULT as usize, &st.font_name);
     s.send(SCI_STYLESETSIZE, STYLE_DEFAULT as usize, st.font_size as isize);
     s.style_fore(STYLE_DEFAULT as usize, rgb_to_sci(fg));
     s.style_back(STYLE_DEFAULT as usize, rgb_to_sci(bg));
-    s.send(SCI_STYLESETBOLD, STYLE_DEFAULT as usize, 0);
-    s.send(SCI_STYLESETITALIC, STYLE_DEFAULT as usize, 0);
+    s.send(SCI_STYLESETBOLD, STYLE_DEFAULT as usize, (def_fs & FONT_BOLD != 0) as isize);
+    s.send(SCI_STYLESETITALIC, STYLE_DEFAULT as usize, (def_fs & FONT_ITALIC != 0) as isize);
+    s.send(SCI_STYLESETUNDERLINE, STYLE_DEFAULT as usize, (def_fs & FONT_UNDERLINE != 0) as isize);
     s.call(SCI_STYLECLEARALL);
 
-    let apply = |sty: &crate::styles::Style| {
+    let apply = |sty: &crate::styles::Style, key: String| {
         let id = sty.style_id;
         if !(0..=255).contains(&id) {
             return;
         }
         let id = id as usize;
+        let o = ov(key);
+        let sty = &merged(sty, o);
         if let Some(c) = sty.fg {
             s.style_fore(id, rgb_to_sci(c));
         }
@@ -2229,22 +2238,30 @@ pub fn apply_theme_to(s: &Sci, theme: &Theme, st: &Settings, lang: &str) {
             let delta = sz as isize - 10;
             s.send(SCI_STYLESETSIZE, id, (st.font_size as isize + delta).max(6));
         }
+        if let Some(o) = o {
+            if let Some(f) = o.font_name.as_deref().filter(|f| !f.is_empty()) {
+                s.style_set_font(id, f);
+            }
+            if let Some(sz) = o.font_size {
+                s.send(SCI_STYLESETSIZE, id, (sz as isize).max(4));
+            }
+        }
     };
 
     if let Some(styles) = theme.lexers.get(lang) {
         for sty in styles {
-            apply(sty);
+            apply(sty, lexer_key(lang, sty.style_id));
         }
     }
     // Global special styles.
     for name in ["Line number margin", "Brace highlight style", "Bad brace colour", "Indent guideline style"] {
         if let Some(g) = theme.global(name) {
-            apply(g);
+            apply(g, global_key(&g.name));
         }
     }
     s.style_back(STYLE_DEFAULT as usize, rgb_to_sci(bg));
 
-    let g = |name: &str| theme.global(name);
+    let g = |name: &str| theme.global(name).map(|x| merged(x, ov(global_key(&x.name))));
     if let Some(c) = g("Current line background colour").and_then(|x| x.bg) {
         s.set_element_colour(SC_ELEMENT_CARET_LINE_BACK, rgb_to_sci(c), 0xFF);
     }
