@@ -15,6 +15,7 @@ mod encoding;
 mod find;
 mod lang_table;
 mod langs;
+mod localization;
 mod menu;
 mod sci;
 #[allow(dead_code)]
