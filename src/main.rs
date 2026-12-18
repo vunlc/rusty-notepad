@@ -14,6 +14,7 @@ mod find;
 mod lang_table;
 mod langs;
 mod menu;
+mod plugins;
 mod sci;
 #[allow(dead_code)]
 mod scintilla_consts;
