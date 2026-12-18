@@ -238,6 +238,86 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
         t.check("restored modified file content", app.sci.text() == "AAA!" && app.is_dirty(i), || app.sci.text());
     }
 
+    // --- remaining Notepad++ features ---------------------------------
+    app.new_doc();
+    set_doc_text(app, "ccc\na\nbb\n");
+    app.sci.set_sel(0, 0);
+    app.run_command(EDIT_SORT_LEN_ASC);
+    t.check("sort lines by length", app.sci.text() == "a\nbb\nccc\n", || format!("{:?}", app.sci.text()));
+    t.check("MD5 digest", crate::extras::hash_hex(0, b"abc") == "900150983cd24fb0d6963f7d28e17f72", || crate::extras::hash_hex(0, b"abc"));
+    t.check(
+        "SHA-256 digest",
+        crate::extras::hash_hex(2, b"abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        || crate::extras::hash_hex(2, b"abc"),
+    );
+    set_doc_text(app, "foo bar Foo baz foo\n");
+    app.sci.set_sel(0, 3);
+    app.run_command(EDIT_MULTISEL_ALL_BASE + 1);
+    let n = app.sci.call(SCI_GETSELECTIONS);
+    t.check("multi-select all (match case)", n == 2, || format!("{n} selections"));
+    app.sci.call(SCI_CLEARSELECTIONS);
+    set_doc_text(app, "l0\nl1\nl2\nl3\n");
+    app.sci.set_sel(app.sci.line_start(1), app.sci.line_end(2));
+    app.run_command(VIEW_HIDE_LINES);
+    let hidden = app.sci.send(SCI_GETLINEVISIBLE, 1, 0) == 0 && app.sci.send(SCI_GETLINEVISIBLE, 2, 0) == 0;
+    t.check("hide lines", hidden, || "lines still visible".into());
+    let shown = app.show_hidden_after(0) && app.sci.send(SCI_GETLINEVISIBLE, 1, 0) != 0;
+    t.check("click marker shows hidden lines", shown, || "still hidden".into());
+    set_doc_text(app, "alpha beta alpha\n");
+    app.show_incremental_search();
+    if let Some(b) = &app.incsearch {
+        b.field.setStringValue(&objc2_foundation::NSString::from_str("alpha"));
+    }
+    app.sci.set_sel(0, 0);
+    app.incremental_search(true, false);
+    let first = app.sci.selection();
+    app.incremental_search(true, true);
+    let second = app.sci.selection();
+    t.check("incremental search", first == (0, 5) && second == (11, 16), || format!("{first:?} {second:?}"));
+    app.hide_incremental_search();
+    let line = crate::tools::expand_vars("echo $(CURRENT_WORD)", &|n| (n == "CURRENT_WORD").then(|| "it's".to_string()));
+    t.check("run variables are shell-quoted", line == "echo 'it'\\''s'", || line.clone());
+
+    // Function List
+    set_doc_text(app, "def foo():\n    pass\n\nclass Bar:\n    def baz(self):\n        pass\n");
+    app.set_language("python");
+    let names: Vec<String> = app.function_entries().unwrap_or_default().into_iter().map(|e| e.0).collect();
+    t.check("function list parses python", names.iter().any(|n| n.starts_with("foo")) && names.iter().any(|n| n.starts_with("baz")), || format!("{names:?}"));
+    app.run_command(VIEW_PANEL_BASE);
+    t.check("function list panel opens", app.panel_open(crate::panels::PANEL_IDS[0]), || "not open".into());
+    app.run_command(VIEW_PANEL_BASE);
+    t.check("function list panel closes", !app.panel_open(crate::panels::PANEL_IDS[0]), || "still open".into());
+
+    // Split view: clone to the other view, edit, close.
+    set_doc_text(app, "shared text");
+    let before = app.docs.len();
+    app.run_command(VIEW_CLONE_OTHER);
+    t.check("clone to other view", app.is_split() && app.docs.len() == 1 && app.other.docs.len() == before, || {
+        format!("split {} docs {} other {}", app.is_split(), app.docs.len(), app.other.docs.len())
+    });
+    app.sci.goto_pos(app.sci.length());
+    app.sci.send_str(SCI_REPLACESEL, 0, "!");
+    t.check("clones share the document", app.other.sci.text() == "shared text!" || app.with_other_pane(|a| a.sci.text()).as_deref() == Some("shared text!"), || {
+        app.other.sci.text()
+    });
+    app.run_command(VIEW_FOCUS_OTHER);
+    t.check("focus other view", app.docs.len() == before, || format!("{} docs", app.docs.len()));
+    app.run_command(VIEW_FOCUS_OTHER);
+    let cur = app.cur;
+    app.close_doc_silently(cur);
+    t.check("closing the last clone unsplits", !app.is_split(), || "still split".into());
+
+    // Pin keeps tabs at the front; Window ▸ Sort By keeps pinned first.
+    app.new_doc();
+    let last = app.docs.len() - 1;
+    app.switch_to(last);
+    let pinned_id = app.docs[last].id;
+    app.run_command(VIEW_TAB_PIN);
+    t.check("pinned tab moves to front", app.docs[0].id == pinned_id && app.docs[0].pinned, || format!("cur {}", app.cur));
+    app.run_command(WINDOW_SORT_BASE + 1);
+    t.check("sort tabs keeps pinned first", app.docs[0].id == pinned_id, || "pinned moved".into());
+    app.run_command(VIEW_TAB_PIN);
+
     // --- themes ----------------------------------------------------------
     let theme_idx = crate::styles::theme_names().iter().position(|n| *n == "Monokai").unwrap_or(0);
     app.run_command(THEME_BASE + 1 + theme_idx as isize);
