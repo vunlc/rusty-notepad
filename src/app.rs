@@ -2040,9 +2040,11 @@ impl App {
         } else if std::ptr::eq(menu, &*self.menus.udl) {
             self.fill_udl_menu(menu);
         } else if std::ptr::eq(menu, &*self.menus.window) {
-            // Keep the first 3 standard items (Minimize, Zoom, separator).
-            while menu.numberOfItems() > 3 {
-                menu.removeItemAtIndex(3);
+            // Keep the 7 static items (Minimize, Zoom, —, Sort By, Windows…,
+            // Recent Window, —); the document list follows them.
+            const STATIC: isize = 7;
+            while menu.numberOfItems() > STATIC {
+                menu.removeItemAtIndex(STATIC);
             }
             for (i, d) in self.docs.iter().enumerate() {
                 let key = if i < 9 { (i + 1).to_string() } else { String::new() };
