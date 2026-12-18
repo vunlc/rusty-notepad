@@ -420,6 +420,8 @@ fn tab_context_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
         ("Reveal in Finder", cmd::FILE_REVEAL_IN_FINDER),
         ("-", 0),
         ("Read-Only", cmd::EDIT_SET_READONLY),
+        ("-", 0),
+        ("Markdown Preview", cmd::VIEW_MDPREVIEW),
     ];
     for (title, tag) in items {
         if *title == "-" {

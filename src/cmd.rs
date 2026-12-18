@@ -247,6 +247,8 @@ pub const VIEW_DISTRACTION_FREE: isize = 429;
 /// Function List, Document Map, Document List, Folder as Workspace,
 /// Project Panel 1..3, Clipboard History, Character Panel (panels::PANEL_IDS)
 pub const VIEW_PANEL_BASE: isize = 450;
+/// View ▸ Markdown Preview (PANEL_IDS[9]).
+pub const VIEW_MDPREVIEW: isize = VIEW_PANEL_BASE + 9;
 pub const DOCK_CLOSE: isize = 460;
 /// View Current File in: +0 Safari, +1 Chrome, +2 Firefox, +3 Edge
 pub const VIEW_IN_BROWSER_BASE: isize = 1200;

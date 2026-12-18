@@ -48,6 +48,26 @@ pub fn ensure_user_file() -> PathBuf {
     p
 }
 
+/// FNV-1a hashes of the built-in contextMenu.xml of earlier versions. A
+/// user file that still matches one of them was never edited, so it is
+/// replaced by the current default (which gains new commands).
+const OLD_DEFAULT_HASHES: &[u64] = &[0xd1b8_8447_1272_ac12, 0x1420_7eac_80d9_60a8];
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// At launch: bring an untouched copy of an older default up to date.
+/// Edited files are left alone.
+pub fn upgrade_user_file() {
+    let p = user_file();
+    if let Ok(bytes) = std::fs::read(&p) {
+        if OLD_DEFAULT_HASHES.contains(&fnv1a(&bytes)) {
+            let _ = std::fs::write(&p, DEFAULT_XML);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // contextMenu.xml parsing (pure)
 // ---------------------------------------------------------------------------
@@ -423,6 +443,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_defaults_are_recognised() {
+        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        // The current default must not be listed as "old", or user files
+        // would be rewritten on every launch for nothing.
+        assert!(!OLD_DEFAULT_HASHES.contains(&fnv1a(DEFAULT_XML.as_bytes())));
+    }
+
+    #[test]
     fn default_xml_parses() {
         let items = parse(DEFAULT_XML).expect("default contextMenu.xml");
         assert_eq!(items[0].source, Source::Menu { entry: "Edit".into(), item: "Cut".into() });
@@ -432,7 +460,8 @@ mod tests {
         assert_eq!(folder[0].translate_id, "contextMenu-styleAlloccurrencesOfToken");
         assert_eq!(folder[0].source, Source::Id(43022));
         assert!(!items.iter().any(|i| i.folder == "Plugin commands"));
-        assert_eq!(items.last().unwrap().source, Source::Menu { entry: "View".into(), item: "Hide lines".into() });
+        assert!(items.iter().any(|i| i.source == Source::Menu { entry: "View".into(), item: "Hide lines".into() }));
+        assert!(items.iter().any(|i| i.source == Source::Menu { entry: "View".into(), item: "Markdown Preview".into() }));
     }
 
     #[test]

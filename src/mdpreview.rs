@@ -28,6 +28,8 @@ const MERMAID_JS: &str = include_str!("../resources/mermaid/mermaid.min.js");
 thread_local! {
     /// The preview page finished loading and `rnUpdate` exists.
     static LOADED: Cell<bool> = const { Cell::new(false) };
+    /// The user asked the page to reload.
+    static RELOAD: Cell<bool> = const { Cell::new(false) };
 }
 
 /// How long typing must pause before the preview re-renders.
@@ -65,7 +67,15 @@ define_class!(
             handler: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>,
         ) {
             let url = unsafe { action.request() }.URL().and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default();
-            let link = unsafe { action.navigationType() } == WKNavigationType::LinkActivated;
+            let kind = unsafe { action.navigationType() };
+            let link = kind == WKNavigationType::LinkActivated;
+            // Reload (context menu, ⌘R): the page was loaded from a string, so
+            // WebKit would reload an empty about:blank. Rebuild it instead.
+            if kind == WKNavigationType::Reload {
+                handler.call((WKNavigationActionPolicy::Cancel,));
+                request_reload();
+                return;
+            }
             // The page itself (loaded from a string) and in-page #anchors.
             if url.starts_with("about:") {
                 handler.call((WKNavigationActionPolicy::Allow,));
@@ -90,6 +100,24 @@ impl MdNavDelegate {
         let this = Self::alloc(mtm).set_ivars(());
         unsafe { msg_send![super(this), init] }
     }
+}
+
+/// Rebuild the preview page from the next timer tick (not from inside a
+/// WebKit callback).
+fn request_reload() {
+    RELOAD.with(|r| r.set(true));
+    schedule_tick();
+}
+
+/// One-shot `panelTimer:` (→ `panels_tick` → `md_tick`).
+fn schedule_tick() {
+    crate::app::DELEGATE.with(|d| {
+        if let Some(d) = d.get() {
+            unsafe {
+                let _ = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(DEBOUNCE_SECS, d, sel!(panelTimer:), None, false);
+            }
+        }
+    });
 }
 
 /// A link clicked in the preview.
@@ -259,19 +287,7 @@ impl App {
         if let Some(md) = self.panels.md.as_mut() {
             md.timer_pending = true;
         }
-        crate::app::DELEGATE.with(|d| {
-            if let Some(d) = d.get() {
-                unsafe {
-                    let _ = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
-                        DEBOUNCE_SECS,
-                        d,
-                        sel!(panelTimer:),
-                        None,
-                        false,
-                    );
-                }
-            }
-        });
+        schedule_tick();
     }
 
     /// Periodic/debounced tick: pending re-render, language or file name
@@ -279,6 +295,9 @@ impl App {
     pub(crate) fn md_tick(&mut self) {
         let Some(md) = self.panels.md.as_mut() else { return };
         md.timer_pending = false;
+        if RELOAD.with(|r| r.replace(false)) {
+            md.page_theme = None;
+        }
         let key = self.docs.get(self.cur).map(|d| (d.id, markdown::is_markdown(d.path.as_deref(), d.udl.as_deref())));
         let md = self.panels.md.as_ref().unwrap();
         if md.dirty || md.last_key != key || md.page_theme != Some(self.md_theme()) {
@@ -428,6 +447,12 @@ pre.mermaid {{ color: var(--muted); }}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn menu_id_matches_panel() {
+        let i = (crate::cmd::VIEW_MDPREVIEW - crate::cmd::VIEW_PANEL_BASE) as usize;
+        assert_eq!(crate::panels::PANEL_IDS[i], crate::panels::MDPREVIEW);
+    }
+
     #[test]
     fn page_is_self_contained() {
         let p = super::page_html(true, 0x1e1e1e, 0xdddddd);

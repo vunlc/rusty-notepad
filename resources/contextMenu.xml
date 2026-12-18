@@ -66,5 +66,7 @@ https://npp-user-manual.org/docs/config-files/#the-context-menu-contextmenu-xml
 		<Item MenuEntryName="Edit" MenuItemName="Block Uncomment"/>
 		<Item id="0"/>
 		<Item MenuEntryName="View" MenuItemName="Hide lines"/>
+		<Item id="0"/>
+		<Item MenuEntryName="View" MenuItemName="Markdown Preview"/>
 	</ScintillaContextMenu>
 </NotepadPlus>

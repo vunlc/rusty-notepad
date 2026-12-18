@@ -227,6 +227,7 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
     app.startup();
     app.restore_panels();
     APP.with(|cell| *cell.borrow_mut() = Some(app));
+    crate::context_menu::upgrade_user_file();
     crate::context_menu::install_monitor();
     let pending: Vec<PathBuf> = PENDING_OPEN.with(|p| std::mem::take(&mut *p.borrow_mut()));
     with_app(|a| {

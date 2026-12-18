@@ -359,7 +359,7 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     match app.build_context_menu() {
         Some(m) => {
             let titles: Vec<String> = (0..m.numberOfItems()).filter_map(|i| m.itemAtIndex(i)).map(|i| i.title().to_string()).collect();
-            let has_cmd = find_tag(&m, EDIT_UPPER).is_some() && find_tag(&m, SEARCH_MARK_ONE_BASE + 5).is_some();
+            let has_cmd = find_tag(&m, EDIT_UPPER).is_some() && find_tag(&m, SEARCH_MARK_ONE_BASE + 5).is_some() && find_tag(&m, VIEW_MDPREVIEW).is_some();
             let folder = (0..m.numberOfItems()).filter_map(|i| m.itemAtIndex(i)).find_map(|i| i.submenu().filter(|s| s.title().to_string() == "Style all occurrences of token"));
             t.check(
                 "context menu built from default XML",
