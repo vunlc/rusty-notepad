@@ -315,6 +315,19 @@ pub const TOOL_YAML_TO_JSON: isize = 1347;
 /// All JSON/YAML tool commands.
 pub const TOOL_JSON_YAML_RANGE: std::ops::Range<isize> = 1320..1350;
 
+// Tools ▸ XML
+pub const TOOL_XML_FORMAT: isize = 1350;
+pub const TOOL_XML_LINEARIZE: isize = 1351;
+pub const TOOL_XML_CHECK: isize = 1352;
+pub const TOOL_XML_VALIDATE: isize = 1353;
+pub const TOOL_XML_XPATH: isize = 1354;
+pub const TOOL_XML_COPY_XPATH: isize = 1355;
+pub const TOOL_XML_ESCAPE: isize = 1356;
+pub const TOOL_XML_UNESCAPE: isize = 1357;
+pub const TOOL_XML_TO_JSON: isize = 1358;
+/// All XML tool commands.
+pub const TOOL_XML_RANGE: std::ops::Range<isize> = 1350..1360;
+
 
 /// Window ▸ Sort By: +0 name A-Z, +1 name Z-A, +2 path A-Z, +3 path Z-A,
 /// +4 type A-Z, +5 type Z-A, +6 length asc, +7 length desc, +8 mtime asc,

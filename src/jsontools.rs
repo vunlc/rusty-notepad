@@ -730,12 +730,24 @@ const MAX_YAML_NODES: u64 = 1_000_000;
 /// than the converters' recursion can handle.
 fn yaml_guard(text: &str) -> Result<(), ParseError> {
     struct Guard {
-        /// (anchor id, node count when the container started)
-        stack: Vec<(usize, u64)>,
-        sizes: HashMap<usize, u64>,
+        /// (anchor id, node count when the container started, height of its tallest child)
+        stack: Vec<(usize, u64, usize)>,
+        /// anchor id -> (expanded node count, expanded height)
+        sizes: HashMap<usize, (u64, usize)>,
         count: u64,
-        max_depth: usize,
         too_deep_at: Option<usize>,
+    }
+    impl Guard {
+        /// A child of the given height finished inside the current container.
+        fn child(&mut self, height: usize, at: usize) {
+            if let Some(top) = self.stack.last_mut() {
+                top.2 = top.2.max(height);
+            }
+            // An alias expands in place, so its whole height counts here.
+            if self.stack.len() + height > MAX_DEPTH + 1 && self.too_deep_at.is_none() {
+                self.too_deep_at = Some(at);
+            }
+        }
     }
     impl MarkedEventReceiver for Guard {
         fn on_event(&mut self, ev: Event, mark: Marker) {
@@ -743,32 +755,36 @@ fn yaml_guard(text: &str) -> Result<(), ParseError> {
                 Event::Scalar(_, _, anchor, _) => {
                     self.count = self.count.saturating_add(1);
                     if anchor > 0 {
-                        self.sizes.insert(anchor, 1);
+                        self.sizes.insert(anchor, (1, 1));
                     }
+                    self.child(1, mark.index());
                 }
                 Event::Alias(id) => {
-                    self.count = self.count.saturating_add(*self.sizes.get(&id).unwrap_or(&1));
+                    let (n, h) = *self.sizes.get(&id).unwrap_or(&(1, 1));
+                    self.count = self.count.saturating_add(n);
+                    self.child(h, mark.index());
                 }
                 Event::SequenceStart(anchor, _) | Event::MappingStart(anchor, _) => {
                     self.count = self.count.saturating_add(1);
-                    self.stack.push((anchor, self.count));
-                    self.max_depth = self.max_depth.max(self.stack.len());
+                    self.stack.push((anchor, self.count, 0));
                     if self.stack.len() > MAX_DEPTH && self.too_deep_at.is_none() {
                         self.too_deep_at = Some(mark.index());
                     }
                 }
                 Event::SequenceEnd | Event::MappingEnd => {
-                    if let Some((anchor, start)) = self.stack.pop() {
+                    if let Some((anchor, start, tallest)) = self.stack.pop() {
+                        let height = tallest + 1;
                         if anchor > 0 {
-                            self.sizes.insert(anchor, self.count - start + 1);
+                            self.sizes.insert(anchor, (self.count - start + 1, height));
                         }
+                        self.child(height, mark.index());
                     }
                 }
                 _ => {}
             }
         }
     }
-    let mut g = Guard { stack: Vec::new(), sizes: HashMap::new(), count: 0, max_depth: 0, too_deep_at: None };
+    let mut g = Guard { stack: Vec::new(), sizes: HashMap::new(), count: 0, too_deep_at: None };
     Parser::new_from_str(text).load(&mut g, true).map_err(|e| yaml_error(text, &e))?;
     if let Some(at) = g.too_deep_at {
         return Err(error_at(text, char_to_byte(text, at), format!("nesting deeper than {MAX_DEPTH} levels")));
@@ -1443,6 +1459,15 @@ mod tests {
         assert!(e.msg.contains("nesting") || e.msg.contains("recursion"), "{e}");
         // Ordinary aliases are fine.
         assert!(load_yaml("a: &x {k: 1}\nb: *x\nc: *x\n").is_ok());
+        // Neither half is too deep alone, but the alias expands in place.
+        // (The scanner itself stops flow nesting past ~250 levels.)
+        let half = |inner: &str| "[".repeat(200) + inner + &"]".repeat(200);
+        let stacked = format!("a: &a {}\nb: &b {}\nc: {}\n", half("1"), half("*a"), half("*b"));
+        let e = load_yaml(&stacked).unwrap_err();
+        assert!(e.msg.contains("nesting"), "{e}");
+        assert!(load_yaml(&format!("a: &a {}\nb: [*a]\n", half("1"))).is_ok());
+        assert!(crate::markdown::is_network_path(Path::new("/NET/host/x")));
+        assert!(crate::markdown::is_network_path(Path::new("/system/volumes/data/Network/x")));
         // Paths with .. can't reach network mounts.
         assert_eq!(crate::markdown::safe_local_path(Path::new("/tmp/../net/somehost/x.json")), None);
     }

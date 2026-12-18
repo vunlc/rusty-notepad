@@ -164,11 +164,15 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     // --- user defined languages ------------------------------------------
     udl_checks(app, &mut t, dir);
 
+    // --- folding in a Markdown (UDL) document -------------------------------
+    markdown_fold_checks(app, &mut t, dir);
+
     // --- Markdown Preview -------------------------------------------------
     markdown_preview_checks(app, &mut t, dir);
 
     // --- Tools ▸ JSON / YAML -----------------------------------------------
     json_yaml_checks(app, &mut t);
+    xml_checks(app, &mut t);
 
     // --- tabs keep their own text and state ------------------------------
     let a = dir.join("a.txt");
@@ -365,7 +369,9 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
             let has_cmd = find_tag(&m, EDIT_UPPER).is_some() && find_tag(&m, SEARCH_MARK_ONE_BASE + 5).is_some() && find_tag(&m, VIEW_MDPREVIEW).is_some()
                 && find_tag(&m, TOOL_JSON_FORMAT).is_some()
                 && find_tag(&m, TOOL_JSON_SCHEMA_VALIDATE).is_some()
-                && find_tag(&m, TOOL_YAML_TO_JSON).is_some();
+                && find_tag(&m, TOOL_YAML_TO_JSON).is_some()
+                && find_tag(&m, TOOL_XML_VALIDATE).is_some()
+                && find_tag(&m, TOOL_XML_TO_JSON).is_some();
             let folder = (0..m.numberOfItems()).filter_map(|i| m.itemAtIndex(i)).find_map(|i| i.submenu().filter(|s| s.title().to_string() == "Style all occurrences of token"));
             t.check(
                 "context menu built from default XML",
@@ -412,6 +418,36 @@ fn lexer_name(app: &App) -> String {
     let mut buf = vec![0u8; n + 1];
     app.sci.send(SCI_GETLEXERLANGUAGE, 0, buf.as_mut_ptr() as isize);
     String::from_utf8_lossy(&buf[..n]).into_owned()
+}
+
+/// View ▸ Fold All / Unfold All / Collapse / Uncollapse on a Markdown
+/// document (user defined language lexer).
+fn markdown_fold_checks(app: &mut App, t: &mut T, dir: &Path) {
+    let md = dir.join("fold.md");
+    let body = "# Title\n\nintro\n\n## Part one\n\ntext\n\n```rust\nfn a() {\n}\n```\n\n## Part two\n\n- item\n  - nested\n\n> quote\n";
+    std::fs::write(&md, body).unwrap();
+    if let Err(e) = app.open_file(&md) {
+        return t.check("open markdown for folding", false, || e);
+    }
+    for (name, id) in [
+        ("Fold All", VIEW_FOLD_ALL),
+        ("Unfold All", VIEW_UNFOLD_ALL),
+        ("Collapse Current Level", VIEW_FOLD_CURRENT),
+        ("Uncollapse Current Level", VIEW_UNFOLD_CURRENT),
+        ("Collapse Level 1", VIEW_FOLD_LEVEL_BASE + 1),
+        ("Uncollapse Level 1", VIEW_UNFOLD_LEVEL_BASE + 1),
+        ("Collapse Level 2", VIEW_FOLD_LEVEL_BASE + 2),
+        ("Uncollapse Level 2", VIEW_UNFOLD_LEVEL_BASE + 2),
+    ] {
+        eprintln!("  .. {name}");
+        app.sci.goto_pos(app.sci.line_start(6));
+        app.run_command(id);
+    }
+    app.run_command(VIEW_UNFOLD_ALL);
+    t.check("fold commands on a Markdown document", app.sci.text() == body, || "text changed".into());
+    if let Some(i) = app.find_doc_by_path(&md) {
+        app.close_doc_silently(i);
+    }
 }
 
 /// Tools ▸ JSON and Tools ▸ YAML on a scratch document (commands that
@@ -482,6 +518,72 @@ fn json_yaml_checks(app: &mut App, t: &mut T) {
     t.check("YAML sort keys", text == "a:\n  x: 1\nb:\n  - p\n  - q\n", || text.clone());
     let i = app.cur;
     app.close_doc_silently(i);
+}
+
+fn xml_checks(app: &mut App, t: &mut T) {
+    app.new_doc();
+    app.sci.send(SCI_SETUSETABS, 0, 0);
+    app.sci.send(SCI_SETINDENT, 2, 0);
+    let src = "<?xml version=\"1.0\"?>\n<lib><book id=\"1\"><t>A</t></book><book id=\"2\"><t>B &amp; C</t><!-- x --></book></lib>\n";
+    set_doc_text(app, src);
+    app.run_command(TOOL_XML_FORMAT);
+    let text = app.sci.text();
+    let want = "<?xml version=\"1.0\"?>\n<lib>\n  <book id=\"1\">\n    <t>A</t>\n  </book>\n  <book id=\"2\">\n    <t>B &amp; C</t>\n    <!-- x -->\n  </book>\n</lib>\n";
+    t.check("XML format", text == want, || text.clone());
+    app.sci.call(SCI_UNDO);
+    t.check("XML format is one undo step", app.sci.text() == src, || app.sci.text());
+    app.run_command(TOOL_XML_FORMAT);
+    app.run_command(TOOL_XML_LINEARIZE);
+    let text = app.sci.text();
+    t.check("XML linearize", text == src.replacen("?>\n", "?>", 1), || text.clone());
+
+    // Copy XPath at the caret (inside the second <t>).
+    let at = src.find("B &amp;").unwrap_or(0);
+    app.sci.goto_pos(at);
+    // (Not through the command: the self test leaves the clipboard alone.)
+    let path = crate::xmltools::xpath_at(&app.sci.text(), app.sci.current_pos()).unwrap_or_default();
+    t.check("XPath at the caret", path == "/lib/book[2]/t", || path.clone());
+
+    // XPath evaluation through libxml2.
+    let r = app.xml_xpath_for_test("count(//book)");
+    t.check("XPath value", matches!(&r, Ok(crate::xmllib::XPathResult::Value(v)) if v == "2"), || format!("{r:?}"));
+    let r = app.xml_xpath_for_test("//book[@id='2']/t");
+    t.check("XPath nodes", matches!(&r, Ok(crate::xmllib::XPathResult::Nodes(n)) if n.len() == 1 && n[0].value == "B & C"), || format!("{r:?}"));
+
+    // Schema validation: an XSD that wants numeric ids.
+    let xsd = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:element name="lib"><xs:complexType><xs:sequence>
+    <xs:element name="book" maxOccurs="unbounded"><xs:complexType><xs:sequence>
+      <xs:element name="t" type="xs:string"/>
+    </xs:sequence><xs:attribute name="id" type="xs:integer" use="required"/></xs:complexType></xs:element>
+  </xs:sequence></xs:complexType></xs:element>
+</xs:schema>"#;
+    set_doc_text(app, "<lib>\n  <book id=\"1\"><t>A</t></book>\n</lib>\n");
+    let n = app.xml_schema_check_for_test(xsd);
+    t.check("XML valid against XSD", n == Ok(0), || format!("{n:?}"));
+    set_doc_text(app, "<lib>\n  <book id=\"1\"><t>A</t></book>\n  <book id=\"two\"><t>B</t></book>\n</lib>\n");
+    let n = app.xml_schema_check_for_test(xsd);
+    let line = app.sci.line_from_pos(app.sci.selection().0);
+    let report = app.results.text();
+    t.check("XSD problem located", n == Ok(1) && line == 2 && report.contains("Line 3:") && report.contains("two"), || format!("{n:?} {line} {report:?}"));
+
+    // Escaping and conversion.
+    set_doc_text(app, "a < b & \"c\"");
+    app.run_command(TOOL_XML_ESCAPE);
+    let text = app.sci.text();
+    t.check("escape XML entities", text == "a &lt; b &amp; &quot;c&quot;", || text.clone());
+    app.run_command(TOOL_XML_UNESCAPE);
+    t.check("unescape XML entities", app.sci.text() == "a < b & \"c\"", || app.sci.text());
+    set_doc_text(app, src);
+    let docs = app.docs.len();
+    app.run_command(TOOL_XML_TO_JSON);
+    let json = app.sci.text();
+    let v = crate::jsontools::json_value(&json).unwrap_or_default();
+    t.check("XML to JSON opens a JSON document", app.docs.len() == docs + 1 && app.current_doc().lang == "json" && v["lib"]["book"][1]["t"] == "B & C" && v["lib"]["book"][0]["@id"] == "1", || json.clone());
+    for _ in 0..2 {
+        let i = app.cur;
+        app.close_doc_silently(i);
+    }
 }
 
 /// View ▸ Markdown Preview renders the current Markdown document (with

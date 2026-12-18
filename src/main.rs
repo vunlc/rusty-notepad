@@ -44,6 +44,9 @@ mod udl;
 mod udl_ui;
 mod ui;
 mod views;
+mod xmltools;
+mod xmlcmd;
+mod xmllib;
 
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::NSApplication;

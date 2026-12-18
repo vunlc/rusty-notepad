@@ -28,11 +28,11 @@ impl Fmt {
 }
 
 /// The text a command works on.
-struct Target {
-    start: usize,
-    end: usize,
-    text: String,
-    whole: bool,
+pub(crate) struct Target {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+    pub whole: bool,
 }
 
 enum SchemaSource {
@@ -87,7 +87,7 @@ impl App {
     }
 
     /// The selection, or the whole document.
-    fn jt_target(&self) -> Target {
+    pub(crate) fn jt_target(&self) -> Target {
         let (a, b) = self.sci.selection();
         if b > a {
             Target { start: a, end: b, text: self.sci.text_range(a, b), whole: false }
@@ -97,7 +97,7 @@ impl App {
     }
 
     /// One indentation level, from the document's tab settings.
-    fn jt_indent(&self) -> String {
+    pub(crate) fn jt_indent(&self) -> String {
         if self.sci.call(SCI_GETUSETABS) != 0 {
             return "\t".into();
         }
@@ -110,7 +110,7 @@ impl App {
 
     /// Replace the target with `new` (as one undo step), using the
     /// document's line endings and keeping a final newline as it was.
-    fn jt_replace(&mut self, t: &Target, new: &str) {
+    pub(crate) fn jt_replace(&mut self, t: &Target, new: &str) {
         let eol = self.current_doc().eol.as_str();
         let mut out = new.trim_end_matches('\n').to_string();
         if eol != "\n" {
@@ -207,7 +207,7 @@ impl App {
     }
 
     /// Open `text` in a new document with `lang`.
-    fn jt_new_doc(&mut self, text: &str, lang: &str) {
+    pub(crate) fn jt_new_doc(&mut self, text: &str, lang: &str) {
         self.new_doc();
         let eol = self.current_doc().eol.as_str();
         let body = if eol == "\n" { text.to_string() } else { text.replace('\n', eol) };
@@ -281,7 +281,7 @@ impl App {
         }
     }
 
-    fn jt_select(&mut self, a: usize, b: usize) {
+    pub(crate) fn jt_select(&mut self, a: usize, b: usize) {
         let line = self.sci.line_from_pos(a);
         self.sci.send(SCI_ENSUREVISIBLE, line, 0);
         let b = if b > a { b } else { self.sci.line_end(line) };
@@ -296,7 +296,7 @@ impl App {
     // ------------------------------------------------------------------
 
     /// Text of another open document (in the active view).
-    fn jt_doc_text(&mut self, i: usize) -> String {
+    pub(crate) fn jt_doc_text(&mut self, i: usize) -> String {
         let cur = self.cur;
         self.switch_to(i);
         let text = self.sci.text();
@@ -458,14 +458,14 @@ impl App {
     }
 }
 
-fn read_text(p: &Path) -> Option<String> {
+pub(crate) fn read_text(p: &Path) -> Option<String> {
     std::fs::read_to_string(crate::markdown::safe_local_path(p)?).ok()
 }
 
 /// A `$schema` value that names a local file (relative to the document, an
 /// absolute path or a file:// URL). Web URLs are ignored: nothing is
 /// downloaded.
-fn local_schema_path(s: &str, base: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn local_schema_path(s: &str, base: Option<&Path>) -> Option<PathBuf> {
     let lower = s.to_ascii_lowercase();
     let p = if lower.starts_with("file://") {
         crate::markdown::path_from_file_url(s)?

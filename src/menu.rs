@@ -644,6 +644,21 @@ pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate)
         .sep()
         .item("Convert YAML to JSON", TOOL_YAML_TO_JSON);
     tools.sub("YAML", &yaml);
+    let xml = MenuBuilder::new(mtm, "XML");
+    xml.item("Format XML", TOOL_XML_FORMAT)
+        .item("Linearize XML", TOOL_XML_LINEARIZE)
+        .sep()
+        .item("Check XML Syntax", TOOL_XML_CHECK)
+        .item("Validate XML Against Schema…", TOOL_XML_VALIDATE)
+        .sep()
+        .item("Evaluate XPath…", TOOL_XML_XPATH)
+        .item("Copy XPath", TOOL_XML_COPY_XPATH)
+        .sep()
+        .item("Escape XML Entities", TOOL_XML_ESCAPE)
+        .item("Unescape XML Entities", TOOL_XML_UNESCAPE)
+        .sep()
+        .item("Convert XML to JSON", TOOL_XML_TO_JSON);
+    tools.sub("XML", &xml);
     bar.sub("Tools", &tools);
 
     // --- Macro -----------------------------------------------------------

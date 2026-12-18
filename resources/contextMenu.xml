@@ -89,5 +89,14 @@ https://npp-user-manual.org/docs/config-files/#the-context-menu-contextmenu-xml
 		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Copy YAML Path"/>
 		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Go to YAML Path…"/>
 		<Item FolderName="YAML" MenuEntryName="Tools" MenuItemName="Convert YAML to JSON"/>
+		<Item FolderName="XML" MenuEntryName="Tools" MenuItemName="Format XML"/>
+		<Item FolderName="XML" MenuEntryName="Tools" MenuItemName="Linearize XML"/>
+		<Item FolderName="XML" MenuEntryName="Tools" MenuItemName="Check XML Syntax"/>
+		<Item FolderName="XML" MenuEntryName="Tools" MenuItemName="Validate XML Against Schema…"/>
+		<Item FolderName="XML" MenuEntryName="Tools" MenuItemName="Evaluate XPath…"/>
+		<Item FolderName="XML" MenuEntryName="Tools" MenuItemName="Copy XPath"/>
+		<Item FolderName="XML" MenuEntryName="Tools" MenuItemName="Escape XML Entities"/>
+		<Item FolderName="XML" MenuEntryName="Tools" MenuItemName="Unescape XML Entities"/>
+		<Item FolderName="XML" MenuEntryName="Tools" MenuItemName="Convert XML to JSON"/>
 	</ScintillaContextMenu>
 </NotepadPlus>

@@ -213,8 +213,51 @@ pub fn safe_local_path(p: &Path) -> Option<PathBuf> {
     if !norm.is_absolute() || is_network_path(&norm) {
         return None;
     }
-    let canon = std::fs::canonicalize(&norm).ok()?;
-    (!is_network_path(&canon)).then_some(canon)
+    // Resolve symlinks one component at a time, checking every link target
+    // before it is followed (std::fs::canonicalize would follow a link into
+    // /net, mounting it, before we could look).
+    let mut pending: Vec<std::ffi::OsString> = norm.components().skip(1).map(|c| c.as_os_str().to_os_string()).collect();
+    pending.reverse();
+    let mut cur = PathBuf::from("/");
+    let mut hops = 0;
+    while let Some(c) = pending.pop() {
+        if c == ".." {
+            cur.pop();
+            continue;
+        }
+        if c == "." {
+            continue;
+        }
+        let next = cur.join(&c);
+        if is_network_path(&next) {
+            return None;
+        }
+        let meta = std::fs::symlink_metadata(&next).ok()?;
+        if meta.file_type().is_symlink() {
+            hops += 1;
+            if hops > 40 {
+                return None;
+            }
+            let target = std::fs::read_link(&next).ok()?;
+            if target.is_absolute() {
+                if is_network_path(&normalize(&target)) {
+                    return None;
+                }
+                cur = PathBuf::from("/");
+            } else if is_network_path(&normalize(&cur.join(&target))) {
+                return None;
+            }
+            for comp in target.components().rev() {
+                match comp {
+                    std::path::Component::RootDir | std::path::Component::Prefix(_) => {}
+                    c => pending.push(c.as_os_str().to_os_string()),
+                }
+            }
+        } else {
+            cur = next;
+        }
+    }
+    Some(cur)
 }
 
 /// A local image (relative path or file:// URL) becomes a data: URI; remote
@@ -257,9 +300,11 @@ fn image_src(value: &str, base: Option<&Path>) -> Option<String> {
 /// Auto-mounted network locations (autofs `/net`, `/Network`, `/automount`)
 /// and file URLs naming another host.
 pub fn is_network_path(p: &Path) -> bool {
-    ["/net", "/Network", "/automount", "/System/Volumes/Data/net", "/System/Volumes/Data/Network"]
+    // The default macOS volume is case-insensitive, so /NET is /net.
+    let lower = PathBuf::from(p.to_string_lossy().to_lowercase());
+    ["/net", "/network", "/automount", "/system/volumes/data/net", "/system/volumes/data/network"]
         .iter()
-        .any(|root| p.starts_with(root))
+        .any(|root| lower.starts_with(root))
 }
 
 fn image_mime(p: &Path) -> Option<&'static str> {

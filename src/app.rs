@@ -338,6 +338,8 @@ pub struct App {
     /// typed in "Go to … Path".
     pub last_schema: Option<PathBuf>,
     pub last_data_path: String,
+    pub last_xml_schema: Option<PathBuf>,
+    pub last_xpath: String,
 }
 
 impl App {
@@ -458,6 +460,8 @@ impl App {
             incsearch: None,
             last_schema: None,
             last_data_path: String::new(),
+            last_xml_schema: None,
+            last_xpath: String::new(),
         };
         app.init_editor();
         app.init_results_view();
