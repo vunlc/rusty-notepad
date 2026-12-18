@@ -20,7 +20,7 @@ impl App {
         if !self.udls.is_empty() {
             menu.addItem(&NSMenuItem::separatorItem(mtm));
         }
-        let cur = self.current_doc().udl.clone();
+        let cur = self.docs.get(self.cur).and_then(|d| d.udl.clone());
         for (i, u) in self.udls.iter().enumerate() {
             let item = crate::menu::make_item(mtm, &u.name, cmd::LANG_UDL_BASE + i as isize, "", Default::default());
             if cur.as_deref() == Some(u.name.as_str()) {
