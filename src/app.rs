@@ -203,6 +203,10 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
             unsafe { nsapp.setApplicationIconImage(Some(&img)) };
         }
     }
+    // Documents are tabs inside our own tab bar (Notepad++ style): turn off
+    // macOS window tabbing, so AppKit doesn't add View ▸ Show Tab Bar /
+    // Show All Tabs, which would open native window tabs instead.
+    NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
     let menus = menu::build_main_menu(mtm, delegate);
     let mut app = App::new(mtm, menus);
     app.reload_udls();
@@ -351,6 +355,7 @@ impl App {
             )
         };
         unsafe { window.setReleasedWhenClosed(false) };
+        window.setTabbingMode(objc2_app_kit::NSWindowTabbingMode::Disallowed);
         window.setTitle(&NSString::from_str(APP_NAME));
         window.setMinSize(NSSize::new(480.0, 300.0));
         if settings.window_frame.is_none() {
