@@ -35,9 +35,11 @@ pub const DOCLIST: &str = "doclist";
 pub const WORKSPACE: &str = "workspace";
 pub const CLIPBOARD: &str = "clipboard";
 pub const CHARPANEL: &str = "charpanel";
+pub const MDPREVIEW: &str = "mdpreview";
 
 /// Panel ids in VIEW_PANEL_BASE order.
-pub const PANEL_IDS: [&str; 9] = [FUNCLIST, DOCMAP, DOCLIST, WORKSPACE, "project1", "project2", "project3", CLIPBOARD, CHARPANEL];
+pub const PANEL_IDS: [&str; 10] =
+    [FUNCLIST, DOCMAP, DOCLIST, WORKSPACE, "project1", "project2", "project3", CLIPBOARD, CHARPANEL, MDPREVIEW];
 
 pub fn panel_title(id: &str) -> String {
     match id {
@@ -47,6 +49,7 @@ pub fn panel_title(id: &str) -> String {
         WORKSPACE => "Folder as Workspace".into(),
         CLIPBOARD => "Clipboard History".into(),
         CHARPANEL => "ASCII Codes Insertion Panel".into(),
+        MDPREVIEW => "Markdown Preview".into(),
         p if p.starts_with("project") => format!("Project Panel {}", &p[7..]),
         _ => id.into(),
     }
@@ -460,6 +463,7 @@ pub struct Panels {
     pub close: Retained<NSButton>,
     pub ui: HashMap<String, PanelUi>,
     pub map: Option<DocMap>,
+    pub md: Option<crate::mdpreview::MdPreview>,
     pub clipboard: Vec<String>,
     pub clip_change: isize,
     pub funclist_dirty: bool,
@@ -498,6 +502,7 @@ impl Panels {
             close,
             ui: HashMap::new(),
             map: None,
+            md: None,
             clipboard: Vec::new(),
             clip_change: -1,
             funclist_dirty: true,
@@ -584,6 +589,11 @@ impl App {
                     m.sci.view.setFrame(body);
                 }
             }
+            if id == MDPREVIEW {
+                if let Some(m) = &p.md {
+                    m.web.setFrame(body);
+                }
+            }
         }
         let gap = crate::app::SPLITTER_W;
         (0.0, (dx - gap).max(0.0))
@@ -620,6 +630,11 @@ impl App {
             if let Some(m) = self.panels.map.take() {
                 m.sci.send(SCI_SETDOCPOINTER, 0, 0);
                 m.sci.view.removeFromSuperview();
+            }
+        }
+        if id == MDPREVIEW {
+            if let Some(m) = self.panels.md.take() {
+                m.close();
             }
         }
         if let Some(ui) = self.panels.ui.remove(id) {
@@ -732,6 +747,9 @@ impl App {
                 init_map_view(&sci);
                 self.panels.map = Some(DocMap { sci, zone, _delegate: del });
             }
+            MDPREVIEW => {
+                self.panels.md = Some(crate::mdpreview::MdPreview::new(mtm, &ui.container));
+            }
             p if p.starts_with("project") => {
                 let n: usize = p[7..].parse::<usize>().unwrap_or(1).clamp(1, 3) - 1;
                 ui.toolbar = Some(flipped_toolbar(
@@ -783,6 +801,7 @@ impl App {
             CLIPBOARD => self.refresh_clipboard_panel(),
             CHARPANEL => self.refresh_charpanel(),
             DOCMAP => self.refresh_docmap(),
+            MDPREVIEW => self.md_refresh(),
             p if p.starts_with("project") => {
                 let n: usize = p[7..].parse::<usize>().unwrap_or(1).clamp(1, 3) - 1;
                 self.refresh_project(n);
@@ -806,6 +825,9 @@ impl App {
         if self.panel_open(DOCLIST) {
             self.refresh_doclist();
         }
+        if self.panel_open(MDPREVIEW) {
+            self.md_refresh();
+        }
     }
 
     pub(crate) fn panels_chrome_changed(&mut self) {
@@ -823,16 +845,25 @@ impl App {
                 m.sci.send(SCI_SETMARGINWIDTHN, i, 0);
             }
         }
+        if self.panels.md.is_some() {
+            self.md_refresh();
+        }
     }
 
     pub(crate) fn panels_scrolled(&mut self) {
         if self.panels.map.is_some() {
             self.update_map_zone();
         }
+        if self.panels.md.is_some() {
+            self.md_scrolled();
+        }
     }
 
     pub(crate) fn panels_content_changed(&mut self) {
         self.panels.funclist_dirty = true;
+        if self.panels.md.is_some() {
+            self.md_content_changed();
+        }
     }
 
     /// Once a second: clipboard polling, deferred Function List reparse.
@@ -842,6 +873,9 @@ impl App {
         }
         if self.panels.funclist_dirty && self.panel_open(FUNCLIST) {
             self.refresh_funclist();
+        }
+        if self.panels.md.is_some() {
+            self.md_tick();
         }
         self.monitor_tick();
     }

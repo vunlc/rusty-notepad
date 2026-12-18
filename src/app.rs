@@ -2032,7 +2032,7 @@ impl App {
             _ if (VIEW_TAB_COLOR_BASE..=VIEW_TAB_COLOR_BASE + 5).contains(&tag) => check(d.tab_color.unwrap_or(0) as isize == tag - VIEW_TAB_COLOR_BASE),
             VIEW_RTL => check(self.sci.call(SCI_GETBIDIRECTIONAL) == SC_BIDIRECTIONAL_R2L as isize),
             VIEW_LTR => check(self.sci.call(SCI_GETBIDIRECTIONAL) != SC_BIDIRECTIONAL_R2L as isize),
-            _ if (VIEW_PANEL_BASE..VIEW_PANEL_BASE + 9).contains(&tag) => {
+            _ if (VIEW_PANEL_BASE..VIEW_PANEL_BASE + crate::panels::PANEL_IDS.len() as isize).contains(&tag) => {
                 check(self.panel_open(crate::panels::PANEL_IDS[(tag - VIEW_PANEL_BASE) as usize]));
             }
             EDIT_CHAR_PANEL => check(self.panel_open(crate::panels::CHARPANEL)),

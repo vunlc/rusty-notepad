@@ -21,6 +21,8 @@ mod functionlist;
 mod lang_table;
 mod langs;
 mod localization;
+mod markdown;
+mod mdpreview;
 mod menu;
 mod npc;
 mod panels;

@@ -385,7 +385,7 @@ impl App {
             }
             VIEW_FOCUS_OTHER => self.focus_other_view(),
             VIEW_HIDE_LINES => self.hide_lines(),
-            _ if (VIEW_PANEL_BASE..VIEW_PANEL_BASE + 9).contains(&id) => {
+            _ if (VIEW_PANEL_BASE..VIEW_PANEL_BASE + crate::panels::PANEL_IDS.len() as isize).contains(&id) => {
                 let pid = crate::panels::PANEL_IDS[(id - VIEW_PANEL_BASE) as usize];
                 self.toggle_panel(pid);
             }

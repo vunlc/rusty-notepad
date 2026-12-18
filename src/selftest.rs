@@ -164,6 +164,9 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     // --- user defined languages ------------------------------------------
     udl_checks(app, &mut t, dir);
 
+    // --- Markdown Preview -------------------------------------------------
+    markdown_preview_checks(app, &mut t, dir);
+
     // --- tabs keep their own text and state ------------------------------
     let a = dir.join("a.txt");
     let b = dir.join("b.txt");
@@ -403,6 +406,50 @@ fn lexer_name(app: &App) -> String {
     let mut buf = vec![0u8; n + 1];
     app.sci.send(SCI_GETLEXERLANGUAGE, 0, buf.as_mut_ptr() as isize);
     String::from_utf8_lossy(&buf[..n]).into_owned()
+}
+
+/// View ▸ Markdown Preview renders the current Markdown document (with
+/// Mermaid blocks handed to the page) and explains other documents.
+fn markdown_preview_checks(app: &mut App, t: &mut T, dir: &Path) {
+    use crate::panels::MDPREVIEW;
+    let md = dir.join("preview.md");
+    std::fs::write(&md, "# Preview\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n<script>alert(1)</script>\n").unwrap();
+    if let Err(e) = app.open_file(&md) {
+        return t.check("open markdown for preview", false, || e);
+    }
+    let id = VIEW_PANEL_BASE + crate::panels::PANEL_IDS.iter().position(|p| *p == MDPREVIEW).unwrap() as isize;
+    app.run_command(id);
+    t.check("markdown preview panel opens", app.panel_open(MDPREVIEW) && app.panels.md.is_some(), || "not open".into());
+    // No run loop here, so the page never reports "loaded": render directly.
+    app.md_force_loaded();
+    app.md_refresh();
+    let html = app.md_last_html().unwrap_or_default();
+    t.check(
+        "markdown preview renders tables and mermaid",
+        html.contains("<h1 id=\"preview\">") && html.contains("<table>") && html.contains("<pre class=\"mermaid\">graph TD\n  A--&gt;B\n</pre>"),
+        || html.clone(),
+    );
+    t.check("markdown preview strips script", !html.contains("<script"), || html.clone());
+    app.sci.goto_pos(app.sci.length());
+    app.sci.send_str(SCI_REPLACESEL, 0, "\nmore *text*\n");
+    // What SCN_UPDATEUI (SC_UPDATE_CONTENT) does once the editor repaints.
+    app.panels_content_changed();
+    let pending = app.md_last_html().map(|h| !h.contains("<em>")).unwrap_or(false);
+    t.check("markdown preview waits for a typing pause", pending, || "rendered immediately".into());
+    app.md_tick();
+    let html = app.md_last_html().unwrap_or_default();
+    t.check("markdown preview follows edits", html.contains("<em>text</em>"), || html.clone());
+    app.new_doc();
+    app.md_tick();
+    let html = app.md_last_html().unwrap_or_default();
+    t.check("markdown preview explains non-markdown docs", html.contains("not Markdown"), || html.clone());
+    let i = app.cur;
+    app.close_doc_silently(i);
+    app.run_command(id);
+    t.check("markdown preview panel closes", !app.panel_open(MDPREVIEW) && app.panels.md.is_none(), || "still open".into());
+    if let Some(i) = app.find_doc_by_path(&md) {
+        app.close_doc_silently(i);
+    }
 }
 
 /// Opening a file whose extension belongs to a built-in UDL sample selects

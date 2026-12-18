@@ -25,7 +25,8 @@ Notepad++ is built on the Scintilla editing component and is Windows-only. This 
 | View | Word wrap, show whitespace/EOL/all characters, zoom, line numbers / bookmark / fold / change-history margins, vertical edge, always on top, full screen, summary, toggle tab bar and status bar |
 | Macros | Record, play back, run *N* times or until the end of the file, save named macros with shortcuts (Macro menu), delete/rename them. Scintilla actions and Edit-menu commands are both recorded |
 | Split view | Move or clone a document to the other view (also by dragging a tab), clones share one buffer, focus the other view, synchronized vertical/horizontal scrolling, zoom sync, draggable splitter; both views are saved in the session |
-| Docking panels | Function List (Notepad++'s `functionList/*.xml` parsers, class tree, sort, search), Document Map, Document List, Folder as Workspace, Project panels 1–3 (`.workspace` files), Clipboard History, Character Panel (ASCII codes, HTML entities) |
+| Docking panels | Function List (Notepad++'s `functionList/*.xml` parsers, class tree, sort, search), Document Map, Document List, Folder as Workspace, Project panels 1–3 (`.workspace` files), Clipboard History, Character Panel (ASCII codes, HTML entities), Markdown Preview |
+| Markdown Preview | **View ▸ Markdown Preview** renders the current Markdown document (`.md`, `.markdown`, … or the Markdown UDL) beside the editor: CommonMark with tables, task lists, strikethrough and footnotes, **Mermaid diagrams** from ```` ```mermaid ```` blocks, local images, live updates while typing and scrolling that follows the editor. Follows the light/dark theme. Web links open in the browser, links to local files open in the editor; the HTML is sanitized and the page cannot run a document's scripts |
 | Auto-completion | Function and word completion from Notepad++'s `autoCompletion/*.xml` API files, function call tips with overloads, path completion, auto-close of HTML/XML tags, settings in Preferences |
 | User Defined Languages | Notepad++'s UDL format (`userDefineLangs/*.xml`, the bundled samples included), the User Defined Language dialog, import/export, detection by extension |
 | Search extras | Incremental search bar, volatile find next/previous, change-history navigation, Find characters in range, Style one token, jump to styled tokens, copy styled text, paste to bookmarked lines |
@@ -112,6 +113,7 @@ macOS conventions replace Notepad++'s Ctrl-based shortcuts where the two conflic
 | `WinControls/ColourPicker/WordStyleDlg.cpp` | `style_config.rs` |
 | `WinControls/Grid/ShortcutMapper.cpp`, `ContextMenu.cpp` | `shortcuts.rs`, `context_menu.rs` |
 | `FindIncrementDlg`, `RunMacroDlg`, `WindowsDlg` | `incsearch.rs`, `tools.rs` |
+| — (new: Markdown Preview) | `markdown.rs` (pulldown-cmark + ammonia), `mdpreview.rs` (WKWebView panel) |
 | Remaining Edit/Search/View/Tools commands (`NppCommands.cpp`) | `extras.rs` |
 
 `src/scintilla_consts.rs` and `src/lang_table.rs` are generated from `Scintilla.h`/`SciLexer.h` and from Notepad++'s `_langNameInfoArray`.
@@ -126,6 +128,7 @@ macOS conventions replace Notepad++'s Ctrl-based shortcuts where the two conflic
 
 - `vendor/scintilla`: Scintilla 5.6.9 from Notepad++ 8.9.9.1 (`include`, `src`, `cocoa`), unmodified.
 - `vendor/lexilla`: Lexilla 5.5.5 from Notepad++ 8.9.9.1, including Notepad++'s own `LexSearchResult.cxx` and `LexUser.cxx`. The only change is in `LexUser.cxx`, which drops the unused `#include <windows.h>` and adds a portable `_itoa`.
+- `resources/mermaid`: Mermaid 13.0.0 (`dist/mermaid.min.js` from the npm package, unmodified), with its `LICENSE` and `THIRD_PARTY_NOTICES`. It is embedded in the binary and runs only inside the Markdown Preview.
 - `resources/`: `langs.model.xml`, `stylers.model.xml`, the themes, `functionList`, `autoCompletion`, `nativeLang`, `userDefineLangs`, `contextMenu.xml` and the icon, all from Notepad++.
 
 ## Icon and trademarks
@@ -138,3 +141,4 @@ Rusty Notepad is free software under the **GNU General Public License v3 or late
 
 - Notepad++ © Don Ho and contributors, GPL v3.
 - Scintilla and Lexilla © Neil Hodgson, licensed under the Historical Permission Notice and Disclaimer (`vendor/*/License.txt`).
+- Mermaid © Knut Sveidqvist and contributors, MIT License (`resources/mermaid/LICENSE`, bundled third-party notices in `resources/mermaid/THIRD_PARTY_NOTICES`).
