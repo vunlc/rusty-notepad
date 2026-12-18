@@ -1,0 +1,238 @@
+//! End-to-end self test, run with `rusty-notepad --selftest <dir>`.
+//!
+//! Drives the real application (Scintilla view, documents, commands) without
+//! user interaction and reports every check on stderr. Exits with status 0
+//! when everything passed.
+
+use crate::app::{App, MacroStep, MACRO, MARK_BOOKMARK};
+use crate::cmd::*;
+use crate::encoding::{Eol, TextEncoding};
+use crate::scintilla_consts::*;
+use std::path::{Path, PathBuf};
+
+struct T {
+    failures: Vec<String>,
+    passed: usize,
+}
+
+impl T {
+    fn check(&mut self, name: &str, ok: bool, detail: impl FnOnce() -> String) {
+        if ok {
+            self.passed += 1;
+            eprintln!("  ok   {name}");
+        } else {
+            let d = detail();
+            eprintln!("  FAIL {name}: {d}");
+            self.failures.push(format!("{name}: {d}"));
+        }
+    }
+}
+
+fn set_doc_text(app: &mut App, text: &str) {
+    app.sci.set_text(text);
+}
+
+pub fn run(app: &mut App, dir: &Path) -> i32 {
+    let mut t = T { failures: vec![], passed: 0 };
+    let _ = std::fs::create_dir_all(dir);
+    eprintln!("Rusty Notepad self test in {}", dir.display());
+
+    // --- line operations -------------------------------------------------
+    app.new_doc();
+    set_doc_text(app, "pear\napple\nfig\napple\n");
+    app.sci.set_sel(0, 0);
+    app.run_command(EDIT_SORT_LEX_ASC);
+    t.check("sort lines ascending", app.sci.text() == "apple\napple\nfig\npear\n", || format!("{:?}", app.sci.text()));
+    app.run_command(EDIT_REMOVE_DUP);
+    t.check("remove duplicate lines", app.sci.text() == "apple\nfig\npear\n", || format!("{:?}", app.sci.text()));
+    app.run_command(EDIT_SORT_REVERSE);
+    t.check("reverse line order", app.sci.text() == "pear\nfig\napple\n", || format!("{:?}", app.sci.text()));
+    set_doc_text(app, "a  \n\tb\t\n");
+    app.sci.set_sel(0, 0);
+    app.run_command(EDIT_TRIM_TRAILING);
+    t.check("trim trailing space", app.sci.text() == "a\n\tb\n", || format!("{:?}", app.sci.text()));
+    app.run_command(EDIT_TAB_TO_SPACE);
+    t.check("tab to space", app.sci.text() == "a\n    b\n", || format!("{:?}", app.sci.text()));
+    app.sci.set_sel(0, app.sci.length());
+    app.run_command(EDIT_UPPER);
+    t.check("uppercase selection", app.sci.text() == "A\n    B\n", || format!("{:?}", app.sci.text()));
+    app.sci.goto_pos(0);
+    app.run_command(EDIT_DUP_LINE);
+    t.check("duplicate line", app.sci.text().starts_with("A\nA\n"), || format!("{:?}", app.sci.text()));
+    app.run_command(EDIT_EOL_CRLF);
+    t.check("EOL conversion to CRLF", app.sci.text().contains("\r\n") && app.current_doc().eol == Eol::CrLf, || format!("{:?}", app.sci.text()));
+    app.run_command(EDIT_EOL_LF);
+
+    // --- find / replace --------------------------------------------------
+    set_doc_text(app, "one two three two one\n");
+    app.sci.goto_pos(0);
+    app.set_find_pattern("two");
+    let found = app.find_next(true);
+    t.check("find next", found && app.sci.selection() == (4, 7), || format!("{:?}", app.sci.selection()));
+    app.find_next(true);
+    t.check("find next again", app.sci.selection() == (14, 17), || format!("{:?}", app.sci.selection()));
+    app.find_next(true);
+    t.check("find wraps around", app.sci.selection() == (4, 7), || format!("{:?}", app.sci.selection()));
+    app.find_next(false);
+    t.check("find previous wraps", app.sci.selection() == (14, 17), || format!("{:?}", app.sci.selection()));
+    crate::config::Settings::push_history(&mut app.settings.replace_history, "2");
+    app.sci.set_sel(0, 0);
+    let n = app.replace_all_current(false);
+    t.check("replace all", n == 2 && app.sci.text() == "one 2 three 2 one\n", || format!("{n} {:?}", app.sci.text()));
+    app.sci.call(SCI_UNDO);
+    t.check("replace all is one undo step", app.sci.text() == "one two three two one\n", || format!("{:?}", app.sci.text()));
+    // Regex with groups.
+    app.settings.search.mode = crate::search::SearchMode::Regex;
+    app.set_find_pattern(r"(\w+) (\w+)");
+    crate::config::Settings::push_history(&mut app.settings.replace_history, "$2 $1");
+    let n = app.replace_all_current(false);
+    t.check("regex replace with groups", n == 2 && app.sci.text() == "two one two three one\n", || format!("{n} {:?}", app.sci.text()));
+    app.settings.search.mode = crate::search::SearchMode::Normal;
+    app.set_find_pattern("one");
+    app.find_all(false);
+    let results = app.results.text();
+    t.check(
+        "find all → results panel",
+        results.contains("Search \"one\" (2 hits in 1 file of 1 searched)") && results.contains("\tLine 1: "),
+        || format!("{results:?}"),
+    );
+    app.goto_result_line(2);
+    t.check("double-click result selects hit", app.sci.selected_text() == "one", || format!("{:?}", app.sci.selection()));
+    app.mark_all();
+    app.sci.send(SCI_SETINDICATORCURRENT, crate::app::INDIC_FOUND, 0);
+    let marked = app.sci.send(SCI_INDICATORVALUEAT, crate::app::INDIC_FOUND, 4);
+    t.check("mark all sets indicator", marked != 0, || "no indicator at 4".into());
+
+    // --- bookmarks -------------------------------------------------------
+    set_doc_text(app, "l0\nl1\nl2\nl3\n");
+    app.toggle_bookmark(1);
+    app.toggle_bookmark(3);
+    app.sci.goto_pos(0);
+    app.run_command(SEARCH_BOOKMARK_NEXT);
+    t.check("next bookmark", app.sci.line_from_pos(app.sci.current_pos()) == 1, || format!("line {}", app.sci.line_from_pos(app.sci.current_pos())));
+    app.run_command(SEARCH_BOOKMARK_REMOVE);
+    t.check("remove bookmarked lines", app.sci.text() == "l0\nl2\n", || format!("{:?}", app.sci.text()));
+    t.check("bookmarks gone", app.sci.send(SCI_MARKERNEXT, 0, 1 << MARK_BOOKMARK) < 0, || "marker left".into());
+
+    // --- files, encodings, languages ------------------------------------
+    let latin = dir.join("latin1.txt");
+    std::fs::write(&latin, b"caf\xE9 cr\xE8me br\xFBl\xE9e\r\nna\xEFve\r\n").unwrap();
+    match app.open_file(&latin) {
+        Ok(_) => {
+            t.check("legacy encoding decoded", app.sci.text() == "café crème brûlée\r\nnaïve\r\n", || format!("{:?}", app.sci.text()));
+            t.check("legacy encoding detected", matches!(app.current_doc().encoding, TextEncoding::Legacy(_)), || app.current_doc().encoding.display_name());
+            t.check("CRLF detected", app.current_doc().eol == Eol::CrLf, || format!("{:?}", app.current_doc().eol));
+            app.run_command(ENC_CONV_UTF16LE);
+            t.check("convert marks dirty", app.is_dirty(app.cur), || "not dirty".into());
+            let ok = app.save_doc(app.cur);
+            let bytes = std::fs::read(&latin).unwrap_or_default();
+            let expect: Vec<u8> = [0xFFu8, 0xFE].into_iter().chain("café crème brûlée\r\nnaïve\r\n".encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
+            t.check("saved as UTF-16 LE BOM", ok && bytes == expect, || format!("{} bytes", bytes.len()));
+            t.check("clean after save", !app.is_dirty(app.cur), || "still dirty".into());
+            app.run_command(FILE_CLOSE);
+        }
+        Err(e) => t.check("open latin1 file", false, || e),
+    }
+
+    let py = dir.join("script.py");
+    std::fs::write(&py, "def main():\n    return 1\n").unwrap();
+    match app.open_file(&py) {
+        Ok(_) => {
+            t.check("python detected", app.current_doc().lang == "python", || app.current_doc().lang.clone());
+            app.sci.send(SCI_COLOURISE, 0, -1);
+            let style = app.sci.send(SCI_GETSTYLEAT, 0, 0);
+            t.check("keyword styled by lexer", style == SCE_P_WORD as isize, || format!("style {style}"));
+            let fold = app.sci.send(SCI_GETFOLDLEVEL, 0, 0);
+            t.check("fold header on def", fold & SC_FOLDLEVELHEADERFLAG as isize != 0, || format!("{fold:#x}"));
+            app.sci.set_sel(0, 0);
+            app.run_command(EDIT_TOGGLE_COMMENT);
+            t.check("toggle comment", app.sci.text().starts_with("# def main():"), || format!("{:?}", app.sci.text()));
+            app.run_command(EDIT_TOGGLE_COMMENT);
+            t.check("toggle uncomment", app.sci.text().starts_with("def main():"), || format!("{:?}", app.sci.text()));
+            // Auto-indent after ':'
+            let end = app.sci.line_end(0);
+            app.sci.goto_pos(end);
+            app.sci.replace_sel("\n");
+            app.handle_char_added_for_test('\n' as i32);
+            let ind = app.sci.send(SCI_GETLINEINDENTATION, 1, 0);
+            t.check("auto-indent after ':'", ind == app.settings.tab_width as isize, || format!("{ind} {:?}", app.sci.line_text(1)));
+            app.sci.call(SCI_UNDO);
+        }
+        Err(e) => t.check("open python file", false, || e),
+    }
+
+    // --- tabs keep their own text and state ------------------------------
+    let a = dir.join("a.txt");
+    let b = dir.join("b.txt");
+    std::fs::write(&a, "AAA").unwrap();
+    std::fs::write(&b, "BBB").unwrap();
+    let ia = app.open_file(&a).unwrap_or(0);
+    let ib = app.open_file(&b).unwrap_or(0);
+    app.switch_to(ia);
+    t.check("tab a text", app.sci.text() == "AAA", || app.sci.text());
+    app.sci.goto_pos(3);
+    app.sci.replace_sel("!");
+    app.switch_to(ib);
+    t.check("tab b text", app.sci.text() == "BBB", || app.sci.text());
+    t.check("a is dirty, b clean", app.is_dirty(ia) && !app.is_dirty(ib), || format!("{} {}", app.is_dirty(ia), app.is_dirty(ib)));
+    app.switch_to(ia);
+    t.check("caret restored", app.sci.current_pos() == 4, || app.sci.current_pos().to_string());
+
+    // --- macro -----------------------------------------------------------
+    let idx = app.new_doc();
+    let _ = idx;
+    app.run_command(MACRO_START);
+    app.sci.replace_sel("ab");
+    app.run_command(MACRO_STOP);
+    let steps = MACRO.with(|m| m.borrow().steps.len());
+    t.check("macro recorded", steps > 0, || "no steps".into());
+    app.run_command(MACRO_PLAY);
+    t.check("macro playback", app.sci.text() == "abab", || format!("{:?} {:?}", app.sci.text(), MACRO.with(|m| m.borrow().steps.clone())));
+    let _ = MacroStep::Cmd(0);
+
+    // --- session snapshot -----------------------------------------------
+    set_doc_text(app, "unsaved work");
+    let session = app.build_session(true);
+    let has_backup = session.files.iter().any(|f| f.path.is_none() && f.backup.as_ref().map(|b| std::fs::read_to_string(b).ok() == Some("unsaved work".into())).unwrap_or(false));
+    t.check("session snapshot of untitled doc", has_backup, || format!("{session:?}"));
+    let dirty_a = session.files.iter().any(|f| f.path.as_deref() == Some(&*a.to_string_lossy()) && f.backup.is_some());
+    t.check("session snapshot of modified file", dirty_a, || format!("{session:?}"));
+    // Close everything and restore.
+    while app.docs.len() > 1 {
+        app.close_doc_silently(0);
+    }
+    app.restore_session(&session);
+    let restored = (0..app.docs.len()).any(|i| {
+        app.switch_to(i);
+        app.sci.text() == "unsaved work"
+    });
+    t.check("session restore brings back unsaved text", restored, || format!("{} docs", app.docs.len()));
+    if let Some(i) = app.find_doc_by_path(&a) {
+        app.switch_to(i);
+        t.check("restored modified file content", app.sci.text() == "AAA!" && app.is_dirty(i), || app.sci.text());
+    }
+
+    // --- themes ----------------------------------------------------------
+    let theme_idx = crate::styles::theme_names().iter().position(|n| *n == "Monokai").unwrap_or(0);
+    app.run_command(THEME_BASE + 1 + theme_idx as isize);
+    let bg = app.sci.send(SCI_STYLEGETBACK, STYLE_DEFAULT as usize, 0);
+    t.check("theme applied (dark background)", app.theme.is_dark() && bg != 0xFFFFFF, || format!("{bg:#x}"));
+    app.run_command(THEME_BASE);
+
+    eprintln!("{} passed, {} failed", t.passed, t.failures.len());
+    if t.failures.is_empty() {
+        0
+    } else {
+        1
+    }
+}
+
+pub fn selftest_dir() -> Option<PathBuf> {
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == "--selftest" {
+            return Some(args.next().map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("rusty-notepad-selftest")));
+        }
+    }
+    None
+}

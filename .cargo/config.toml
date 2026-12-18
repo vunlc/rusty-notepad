@@ -1,0 +1,3 @@
+[env]
+# Build Scintilla/Lexilla and the app for macOS 11+ rather than the host OS.
+MACOSX_DEPLOYMENT_TARGET = "11.0"
