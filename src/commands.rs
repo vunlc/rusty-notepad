@@ -181,6 +181,10 @@ impl App {
             EDIT_SORT_DECCOMMA_DESC => self.line_op(LineOp::Sort(SortMode::DecimalCommaDesc)),
             EDIT_SORT_REVERSE => self.line_op(LineOp::Sort(SortMode::Reverse)),
             EDIT_SORT_RANDOM => self.line_op(LineOp::Sort(SortMode::Random)),
+            EDIT_SORT_LOCALE_ASC => self.line_op(LineOp::Sort(SortMode::LocaleAsc)),
+            EDIT_SORT_LOCALE_DESC => self.line_op(LineOp::Sort(SortMode::LocaleDesc)),
+            EDIT_SORT_LEN_ASC => self.line_op(LineOp::Sort(SortMode::LengthAsc)),
+            EDIT_SORT_LEN_DESC => self.line_op(LineOp::Sort(SortMode::LengthDesc)),
 
             // ---------------- Edit: case ----------------
             EDIT_UPPER => self.convert_case(CaseOp::Upper),
@@ -246,11 +250,12 @@ impl App {
                 self.docs[self.cur].read_only = ro;
                 self.sci.send(SCI_SETREADONLY, ro as usize, 0);
             }
-            EDIT_WORD_COMPLETION => self.word_completion(),
+            EDIT_WORD_COMPLETION => self.autocomplete_command(id),
             EDIT_SEARCH_ON_INTERNET => {
                 let q = self.selection_or_word();
                 if !q.is_empty() {
-                    self.open_url(&format!("https://www.google.com/search?q={}", url_encode(&q)));
+                    let url = self.settings.search_engine.replace("$(CURRENT_WORD)", &url_encode(&q));
+                    self.open_url(&url);
                 }
             }
             EDIT_OPEN_SELECTED_FILE => {
@@ -565,7 +570,7 @@ impl App {
             _ if (900..1000).contains(&id) => self.find_button(id),
             HELP_HOMEPAGE => self.open_url("https://github.com/vunlc/rusty-notepad"),
             HELP_NPP_HOME => self.open_url("https://notepad-plus-plus.org/"),
-            _ => {}
+            _ => self.run_command_ext(id),
         }
         self.refresh_chrome();
     }
@@ -1036,6 +1041,11 @@ impl App {
 
     fn play_macro(&mut self, times: usize) {
         let steps = MACRO.with(|m| m.borrow().steps.clone());
+        self.play_steps(&steps, times);
+    }
+
+    /// Replay macro steps `times` times (usize::MAX = until end of file).
+    pub(crate) fn play_steps(&mut self, steps: &[MacroStep], times: usize) {
         if steps.is_empty() {
             return;
         }
@@ -1044,7 +1054,7 @@ impl App {
         while n < times {
             let before_pos = self.sci.current_pos();
             let before_len = self.sci.length();
-            for step in &steps {
+            for step in steps {
                 match step {
                     MacroStep::Sci { msg, w, l, text } => {
                         if let Some(t) = text {

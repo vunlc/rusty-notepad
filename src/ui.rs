@@ -109,6 +109,19 @@ define_class!(
         fn backup_timer(&self, _timer: &AnyObject) {
             with_app(|a| a.periodic_backup());
         }
+
+        #[unsafe(method(panelTimer:))]
+        fn panel_timer(&self, _timer: &AnyObject) {
+            with_app(|a| a.panels_tick());
+        }
+
+        /// Pop-up buttons: the chosen item's tag is the command.
+        #[unsafe(method(popupCommand:))]
+        fn popup_command(&self, sender: &objc2_app_kit::NSPopUpButton) {
+            if let Some(item) = sender.selectedItem() {
+                app::dispatch(item.tag());
+            }
+        }
     }
 );
 
@@ -165,6 +178,9 @@ pub struct TabInfo {
     pub title: String,
     pub dirty: bool,
     pub read_only: bool,
+    pub pinned: bool,
+    /// Tab colour 1..5 (View ▸ Tab ▸ Apply Color).
+    pub color: Option<u8>,
 }
 
 #[derive(Default)]
@@ -178,8 +194,11 @@ pub struct TabState {
     pub scroll: f64,
 }
 
-thread_local! {
-    pub static TABS: RefCell<TabState> = RefCell::new(TabState::default());
+pub struct TabBarIvars {
+    /// Which editor pane (0 = main view, 1 = second view) the bar belongs to.
+    pub pane: Cell<u8>,
+    pub focused: Cell<bool>,
+    pub state: RefCell<TabState>,
 }
 
 const TAB_MIN_W: f64 = 70.0;
@@ -191,6 +210,7 @@ define_class!(
     #[unsafe(super(NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "RNTabBarView"]
+    #[ivars = TabBarIvars]
     pub struct TabBarView;
 
     unsafe impl NSObjectProtocol for TabBarView {}
@@ -214,18 +234,23 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             let p = self.local_point(event);
-            let hit = hit_test(p.x);
+            let hit = self.hit_test(p.x);
+            let pane = self.ivars().pane.get();
             match hit {
-                Some((i, true)) => TABS.with(|t| t.borrow_mut().press_close = Some(i)),
+                Some((i, true)) => self.ivars().state.borrow_mut().press_close = Some(i),
                 Some((i, false)) => {
-                    TABS.with(|t| {
-                        let mut t = t.borrow_mut();
+                    {
+                        let mut t = self.ivars().state.borrow_mut();
                         t.drag_from = Some(i);
                         t.press_close = None;
+                    }
+                    with_app(|a| {
+                        a.activate_pane(pane);
+                        a.switch_to(i);
                     });
-                    with_app(|a| a.switch_to(i));
                 }
                 None => {
+                    with_app(|a| a.activate_pane(pane));
                     if event.clickCount() >= 2 {
                         app::dispatch(cmd::FILE_NEW);
                     }
@@ -236,12 +261,12 @@ define_class!(
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
             let p = self.local_point(event);
-            let from = TABS.with(|t| t.borrow().drag_from);
+            let from = self.ivars().state.borrow().drag_from;
             if let Some(from) = from {
-                if let Some((to, _)) = hit_test(p.x) {
+                if let Some((to, _)) = self.hit_test(p.x) {
                     if to != from {
                         with_app(|a| a.move_tab(from, to));
-                        TABS.with(|t| t.borrow_mut().drag_from = Some(to));
+                        self.ivars().state.borrow_mut().drag_from = Some(to);
                     }
                 }
             }
@@ -250,14 +275,20 @@ define_class!(
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             let p = self.local_point(event);
-            let pressed = TABS.with(|t| {
-                let mut t = t.borrow_mut();
-                t.drag_from = None;
-                t.press_close.take()
-            });
-            if let (Some(i), Some((j, true))) = (pressed, hit_test(p.x)) {
+            let (dragged, pressed) = {
+                let mut t = self.ivars().state.borrow_mut();
+                (t.drag_from.take(), t.press_close.take())
+            };
+            if let (Some(i), Some((j, true))) = (pressed, self.hit_test(p.x)) {
                 if i == j {
                     with_app(|a| a.close_doc_at(i));
+                }
+            } else if let Some(i) = dragged {
+                // Dropped outside the bar: onto the other view moves the tab.
+                let b = self.bounds();
+                if p.y < 0.0 || p.y > b.size.height || p.x < 0.0 || p.x > b.size.width {
+                    let wp = event.locationInWindow();
+                    with_app(|a| a.drop_tab_at(i, wp));
                 }
             }
         }
@@ -267,8 +298,12 @@ define_class!(
             // Middle click closes a tab, as in Notepad++.
             if event.buttonNumber() == 2 {
                 let p = self.local_point(event);
-                if let Some((i, _)) = hit_test(p.x) {
-                    with_app(|a| a.close_doc_at(i));
+                let pane = self.ivars().pane.get();
+                if let Some((i, _)) = self.hit_test(p.x) {
+                    with_app(|a| {
+                        a.activate_pane(pane);
+                        a.close_doc_at(i);
+                    });
                 }
             }
         }
@@ -276,19 +311,23 @@ define_class!(
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
             let d = event.scrollingDeltaX() - event.scrollingDeltaY();
-            TABS.with(|t| {
-                let mut t = t.borrow_mut();
+            {
+                let mut t = self.ivars().state.borrow_mut();
                 t.scroll = (t.scroll - d).max(0.0);
-            });
+            }
             self.setNeedsDisplay(true);
         }
 
         #[unsafe(method_id(menuForEvent:))]
         fn menu_for_event(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
             let p = self.local_point(event);
-            match hit_test(p.x) {
+            let pane = self.ivars().pane.get();
+            match self.hit_test(p.x) {
                 Some((i, _)) => {
-                    with_app(|a| a.switch_to(i));
+                    with_app(|a| {
+                        a.activate_pane(pane);
+                        a.switch_to(i);
+                    });
                     Some(tab_context_menu(self.mtm()))
                 }
                 None => None,
@@ -306,7 +345,11 @@ define_class!(
             if paths.is_empty() {
                 false
             } else {
-                with_app(|a| a.open_paths(&paths));
+                let pane = self.ivars().pane.get();
+                with_app(|a| {
+                    a.activate_pane(pane);
+                    a.open_paths(&paths);
+                });
                 true
             }
         }
@@ -314,8 +357,8 @@ define_class!(
 );
 
 impl TabBarView {
-    pub fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(());
+    pub fn new(mtm: MainThreadMarker, frame: NSRect, pane: u8) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(TabBarIvars { pane: Cell::new(pane), focused: Cell::new(true), state: RefCell::new(TabState::default()) });
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
         unsafe {
             let types = NSArray::from_slice(&[NSPasteboardTypeFileURL]);
@@ -326,6 +369,17 @@ impl TabBarView {
 
     fn local_point(&self, event: &NSEvent) -> NSPoint {
         self.convertPoint_fromView(event.locationInWindow(), None)
+    }
+
+    fn hit_test(&self, x: f64) -> Option<(usize, bool)> {
+        let t = self.ivars().state.borrow();
+        for (i, &(tx, w)) in t.rects.iter().enumerate() {
+            if x >= tx && x < tx + w {
+                let on_close = x >= tx + w - CLOSE_W - 4.0;
+                return Some((i, on_close));
+            }
+        }
+        None
     }
 }
 
@@ -377,19 +431,6 @@ fn tab_context_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     menu
 }
 
-fn hit_test(x: f64) -> Option<(usize, bool)> {
-    TABS.with(|t| {
-        let t = t.borrow();
-        for (i, &(tx, w)) in t.rects.iter().enumerate() {
-            if x >= tx && x < tx + w {
-                let on_close = x >= tx + w - CLOSE_W - 4.0;
-                return Some((i, on_close));
-            }
-        }
-        None
-    })
-}
-
 fn attrs(font: &NSFont, color: &NSColor) -> Retained<NSDictionary<NSAttributedStringKey, AnyObject>> {
     let keys: [&NSAttributedStringKey; 2] = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
     let vals: [&AnyObject; 2] = [font.as_ref(), color.as_ref()];
@@ -428,8 +469,9 @@ fn draw_tabs(view: &TabBarView) {
     NSColor::windowBackgroundColor().setFill();
     NSBezierPath::fillRect(bounds);
 
-    TABS.with(|state| {
-        let mut st = state.borrow_mut();
+    let focused = view.ivars().focused.get();
+    {
+        let mut st = view.ivars().state.borrow_mut();
         // Measure.
         let mut widths: Vec<f64> = st
             .tabs
@@ -462,11 +504,22 @@ fn draw_tabs(view: &TabBarView) {
             rects.push((x, tw));
             let r = NSRect::new(NSPoint::new(x, 0.0), NSSize::new(tw, h));
             let active = i == st.active;
-            if active {
-                NSColor::textBackgroundColor().setFill();
+            if let Some(c) = tab.color.and_then(tab_colour) {
+                c.setFill();
                 NSBezierPath::fillRect(r);
-                // Notepad++'s orange "active tab focused indicator".
-                NSColor::colorWithSRGBRed_green_blue_alpha(0.98, 0.667, 0.235, 1.0).setFill();
+            }
+            if active {
+                if tab.color.is_none() {
+                    NSColor::textBackgroundColor().setFill();
+                    NSBezierPath::fillRect(r);
+                }
+                // Notepad++'s orange "active tab focused indicator" (grey
+                // when the view doesn't have the focus).
+                if focused {
+                    NSColor::colorWithSRGBRed_green_blue_alpha(0.98, 0.667, 0.235, 1.0).setFill();
+                } else {
+                    NSColor::systemGrayColor().setFill();
+                }
                 NSBezierPath::fillRect(NSRect::new(NSPoint::new(x, 0.0), NSSize::new(tw, 3.0)));
             }
             // Separator.
@@ -487,7 +540,8 @@ fn draw_tabs(view: &TabBarView) {
 
             let a = if active { &a_active } else { &a_inactive };
             let avail = tw - ICON_W - CLOSE_W - 18.0;
-            let title = truncate_to(&tab.title, avail, a);
+            let shown = if tab.pinned { format!("📌 {}", tab.title) } else { tab.title.clone() };
+            let title = truncate_to(&shown, avail, a);
             let th = 15.0;
             unsafe {
                 NSString::from_str(&title).drawAtPoint_withAttributes(NSPoint::new(x + 9.0 + ICON_W, (h - th) / 2.0), Some(a));
@@ -498,20 +552,34 @@ fn draw_tabs(view: &TabBarView) {
             x += tw;
         }
         st.rects = rects;
-    });
+    }
 
     NSColor::separatorColor().setFill();
     NSBezierPath::fillRect(NSRect::new(NSPoint::new(0.0, h - 1.0), NSSize::new(w, 1.0)));
 }
 
 /// Push the latest tab list into the tab bar and redraw it.
-pub fn update_tabs(view: &TabBarView, tabs: Vec<TabInfo>, active: usize) {
-    TABS.with(|t| {
-        let mut t = t.borrow_mut();
+pub fn update_tabs(view: &TabBarView, tabs: Vec<TabInfo>, active: usize, focused: bool) {
+    {
+        let mut t = view.ivars().state.borrow_mut();
         t.tabs = tabs;
         t.active = active;
-    });
+    }
+    view.ivars().focused.set(focused);
     view.setNeedsDisplay(true);
+}
+
+/// Notepad++'s five tab colours (light variants).
+fn tab_colour(n: u8) -> Option<Retained<NSColor>> {
+    let (r, g, b) = match n {
+        1 => (0.96, 0.87, 0.55),
+        2 => (0.70, 0.90, 0.66),
+        3 => (0.66, 0.82, 0.96),
+        4 => (0.98, 0.74, 0.55),
+        5 => (0.88, 0.70, 0.96),
+        _ => return None,
+    };
+    Some(NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 0.55))
 }
 
 /// Simple status bar label.

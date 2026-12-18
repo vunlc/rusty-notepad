@@ -18,6 +18,10 @@ pub enum SortMode {
     DecimalCommaDesc,
     Reverse,
     Random,
+    LocaleAsc,
+    LocaleDesc,
+    LengthAsc,
+    LengthDesc,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +132,10 @@ fn sort_lines(mut lines: Vec<String>, mode: SortMode) -> Vec<String> {
         }
         SortMode::Reverse => lines.reverse(),
         SortMode::Random => shuffle(&mut lines),
+        SortMode::LocaleAsc => lines.sort_by(|a, b| locale_key(a).cmp(&locale_key(b)).then_with(|| a.cmp(b))),
+        SortMode::LocaleDesc => lines.sort_by(|a, b| locale_key(b).cmp(&locale_key(a)).then_with(|| b.cmp(a))),
+        SortMode::LengthAsc => lines.sort_by_key(|a| a.chars().count()),
+        SortMode::LengthDesc => lines.sort_by(|a, b| b.chars().count().cmp(&a.chars().count())),
     }
     if trailing_empty {
         lines.push(String::new());
@@ -433,6 +441,23 @@ fn to_radix(v: i64, radix: u32) -> String {
     }
 }
 
+/// Collation key for "Sort Lines In Locale Order": case-insensitive and
+/// accent-insensitive at the first level, like CompareStringEx.
+fn locale_key(s: &str) -> String {
+    const FROM: &str = "àáâãäåāăąçćčďèéêëēėęěìíîïīįñńňòóôõöøōőŕřśšşťùúûüūůűųýÿźżž";
+    const TO: &str = "aaaaaaaaacccdeeeeeeeeiiiiiinnnoooooooorrsssttuuuuuuuuyyzzz";
+    let map: Vec<(char, char)> = FROM.chars().zip(TO.chars()).collect();
+    s.chars()
+        .flat_map(|c| c.to_lowercase())
+        .map(|c| match c {
+            'æ' => 'a',
+            'œ' => 'o',
+            'ß' => 's',
+            _ => map.iter().find(|(f, _)| *f == c).map(|(_, t)| *t).unwrap_or(c),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,6 +484,9 @@ mod tests {
         // trailing empty line (final EOL) stays last
         assert_eq!(apply_line_op(v(&["b", "a", ""]), LineOp::Sort(SortMode::LexAsc), 4), v(&["a", "b", ""]));
         assert_eq!(apply_line_op(v(&["1", "2", "3"]), LineOp::Sort(SortMode::Reverse), 4), v(&["3", "2", "1"]));
+        assert_eq!(apply_line_op(v(&["eb", "Éa", "ea"]), LineOp::Sort(SortMode::LocaleAsc), 4), v(&["ea", "Éa", "eb"]));
+        assert_eq!(apply_line_op(v(&["ccc", "a", "bb"]), LineOp::Sort(SortMode::LengthAsc), 4), v(&["a", "bb", "ccc"]));
+        assert_eq!(apply_line_op(v(&["ccc", "a", "bb"]), LineOp::Sort(SortMode::LengthDesc), 4), v(&["ccc", "bb", "a"]));
         let mut r = apply_line_op(v(&["1", "2", "3", "4"]), LineOp::Sort(SortMode::Random), 4);
         r.sort();
         assert_eq!(r, v(&["1", "2", "3", "4"]));

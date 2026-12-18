@@ -51,26 +51,26 @@ pub fn ask_save(mtm: MainThreadMarker, name: &str) -> Option<bool> {
     }
 }
 
-fn text_field(mtm: MainThreadMarker, value: &str, frame: NSRect) -> Retained<NSTextField> {
+pub fn text_field(mtm: MainThreadMarker, value: &str, frame: NSRect) -> Retained<NSTextField> {
     let f = NSTextField::textFieldWithString(&s(value), mtm);
     f.setFrame(frame);
     f
 }
 
-fn label(mtm: MainThreadMarker, text: &str, frame: NSRect) -> Retained<NSTextField> {
+pub fn label(mtm: MainThreadMarker, text: &str, frame: NSRect) -> Retained<NSTextField> {
     let l = NSTextField::labelWithString(&s(text), mtm);
     l.setFrame(frame);
     l
 }
 
-fn checkbox(mtm: MainThreadMarker, title: &str, on: bool, frame: NSRect) -> Retained<NSButton> {
+pub fn checkbox(mtm: MainThreadMarker, title: &str, on: bool, frame: NSRect) -> Retained<NSButton> {
     let b = unsafe { NSButton::checkboxWithTitle_target_action(&s(title), None, None, mtm) };
     b.setFrame(frame);
     b.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
     b
 }
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+pub fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
 
@@ -317,4 +317,276 @@ pub fn preferences(mtm: MainThreadMarker, st: &mut Settings) -> bool {
     st.backup_unsaved = on(&boxes[5]);
     st.check_file_changes = on(&boxes[6]);
     true
+}
+
+// ---------------------------------------------------------------------------
+// Small form builder for NSAlert-based dialogs, plus a closure action target
+// so controls can update each other while the dialog is open.
+// ---------------------------------------------------------------------------
+
+use objc2::{define_class, msg_send, sel, DefinedClass};
+use objc2_foundation::NSObjectProtocol;
+use objc2_app_kit::{NSColorWell, NSControl, NSScrollView, NSTextView};
+use std::cell::RefCell;
+
+define_class!(
+    #[unsafe(super(objc2_foundation::NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "RNClosureTarget"]
+    #[ivars = RefCell<Option<Box<dyn Fn()>>>]
+    pub struct ClosureTarget;
+
+    unsafe impl NSObjectProtocol for ClosureTarget {}
+
+    impl ClosureTarget {
+        #[unsafe(method(fire:))]
+        fn fire(&self, _sender: Option<&objc2::runtime::AnyObject>) {
+            if let Some(f) = &*self.ivars().borrow() {
+                f();
+            }
+        }
+    }
+);
+
+impl ClosureTarget {
+    pub fn new(mtm: MainThreadMarker, f: impl Fn() + 'static) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(RefCell::new(Some(Box::new(f))));
+        unsafe { msg_send![super(this), init] }
+    }
+
+    /// Make `ctrl` call this closure on its action.
+    pub fn attach(&self, ctrl: &NSControl) {
+        unsafe {
+            ctrl.setTarget(Some(self));
+            ctrl.setAction(Some(sel!(fire:)));
+        }
+    }
+}
+
+fn vw(v: &NSView) -> Retained<NSView> {
+    objc2::Message::retain(v)
+}
+
+pub enum Control {
+    Field(Retained<NSTextField>),
+    Check(Retained<NSButton>),
+    Popup(Retained<NSPopUpButton>),
+    Area(Retained<NSTextView>),
+    Color(Retained<NSColorWell>),
+}
+
+/// Rows laid out top to bottom in an NSAlert accessory view.
+pub struct Form {
+    mtm: MainThreadMarker,
+    title: String,
+    text: String,
+    width: f64,
+    rows: Vec<(f64, Vec<Retained<NSView>>)>,
+    pub controls: Vec<Control>,
+    targets: Vec<Retained<ClosureTarget>>,
+    label_width: f64,
+}
+
+impl Form {
+    pub fn new(mtm: MainThreadMarker, title: &str, text: &str, width: f64) -> Form {
+        Form { mtm, title: title.into(), text: text.into(), width, rows: Vec::new(), controls: Vec::new(), targets: Vec::new(), label_width: 110.0 }
+    }
+
+    pub fn set_label_width(&mut self, w: f64) {
+        self.label_width = w;
+    }
+
+    fn row_with_label(&mut self, lbl: &str, ctrl: Retained<NSView>, h: f64, width: f64) {
+        let mut views = Vec::new();
+        let x = if lbl.is_empty() {
+            0.0
+        } else {
+            let l = label(self.mtm, lbl, rect(0.0, h - 22.0, self.label_width - 6.0, 20.0));
+            views.push(vw(&l));
+            self.label_width
+        };
+        let w = width.min(self.width - x);
+        ctrl.setFrame(rect(x, 0.0, w, h));
+        views.push(ctrl);
+        self.rows.push((h + 6.0, views));
+    }
+
+    pub fn note(&mut self, text: &str) {
+        let lines = text.lines().count().max(1) as f64;
+        let l = label(self.mtm, text, rect(0.0, 0.0, self.width, 17.0 * lines));
+        self.rows.push((17.0 * lines + 6.0, vec![vw(&l)]));
+    }
+
+    pub fn field(&mut self, lbl: &str, value: &str, width: f64) -> usize {
+        let f = text_field(self.mtm, value, rect(0.0, 0.0, width, 24.0));
+        self.row_with_label(lbl, vw(&f.clone()), 24.0, width);
+        self.controls.push(Control::Field(f));
+        self.controls.len() - 1
+    }
+
+    pub fn check(&mut self, title: &str, on: bool) -> usize {
+        let b = checkbox(self.mtm, title, on, rect(0.0, 0.0, self.width, 20.0));
+        let x = if self.label_width > 0.0 { 0.0 } else { 0.0 };
+        b.setFrame(rect(x, 0.0, self.width, 20.0));
+        self.rows.push((24.0, vec![vw(&b.clone())]));
+        self.controls.push(Control::Check(b));
+        self.controls.len() - 1
+    }
+
+    pub fn popup(&mut self, lbl: &str, items: &[String], sel: usize) -> usize {
+        let p = NSPopUpButton::new(self.mtm);
+        for it in items {
+            p.addItemWithTitle(&s(it));
+        }
+        if sel < items.len() {
+            p.selectItemAtIndex(sel as isize);
+        }
+        self.row_with_label(lbl, vw(&p.clone()), 26.0, self.width);
+        self.controls.push(Control::Popup(p));
+        self.controls.len() - 1
+    }
+
+    pub fn color(&mut self, lbl: &str, c: Option<u32>) -> usize {
+        let w = NSColorWell::new(self.mtm);
+        if let Some(c) = c {
+            w.setColor(&crate::styles::ns_color(c));
+        }
+        self.row_with_label(lbl, vw(&w.clone()), 24.0, 60.0);
+        self.controls.push(Control::Color(w));
+        self.controls.len() - 1
+    }
+
+    pub fn area(&mut self, lbl: &str, value: &str, height: f64) -> usize {
+        let sv = NSScrollView::initWithFrame(NSScrollView::alloc(self.mtm), rect(0.0, 0.0, self.width, height));
+        sv.setHasVerticalScroller(true);
+        sv.setBorderType(objc2_app_kit::NSBorderType::BezelBorder);
+        let tv = NSTextView::initWithFrame(NSTextView::alloc(self.mtm), rect(0.0, 0.0, self.width, height));
+        tv.setString(&s(value));
+        tv.setRichText(false);
+        tv.setFont(Some(&NSFont::userFixedPitchFontOfSize(12.0).unwrap_or_else(|| NSFont::systemFontOfSize(12.0))));
+        unsafe {
+            tv.setAutomaticQuoteSubstitutionEnabled(false);
+            tv.setAutomaticDashSubstitutionEnabled(false);
+        }
+        sv.setDocumentView(Some(&tv));
+        if !lbl.is_empty() {
+            self.note(lbl);
+        }
+        self.rows.push((height + 6.0, vec![vw(&sv)]));
+        self.controls.push(Control::Area(tv));
+        self.controls.len() - 1
+    }
+
+    /// Run `f` when control `i` fires its action.
+    pub fn on_change(&mut self, i: usize, f: impl Fn() + 'static) {
+        let t = ClosureTarget::new(self.mtm, f);
+        match &self.controls[i] {
+            Control::Field(c) => t.attach(c),
+            Control::Check(c) => t.attach(c),
+            Control::Popup(c) => t.attach(c),
+            Control::Color(c) => t.attach(c),
+            Control::Area(_) => {}
+        }
+        self.targets.push(t);
+    }
+
+    pub fn field_ref(&self, i: usize) -> Retained<NSTextField> {
+        match &self.controls[i] {
+            Control::Field(f) => f.clone(),
+            _ => panic!("not a field"),
+        }
+    }
+
+    pub fn popup_ref(&self, i: usize) -> Retained<NSPopUpButton> {
+        match &self.controls[i] {
+            Control::Popup(p) => p.clone(),
+            _ => panic!("not a popup"),
+        }
+    }
+
+    pub fn check_ref(&self, i: usize) -> Retained<NSButton> {
+        match &self.controls[i] {
+            Control::Check(p) => p.clone(),
+            _ => panic!("not a checkbox"),
+        }
+    }
+
+    pub fn area_ref(&self, i: usize) -> Retained<NSTextView> {
+        match &self.controls[i] {
+            Control::Area(p) => p.clone(),
+            _ => panic!("not a text area"),
+        }
+    }
+
+    pub fn color_ref(&self, i: usize) -> Retained<NSColorWell> {
+        match &self.controls[i] {
+            Control::Color(p) => p.clone(),
+            _ => panic!("not a colour well"),
+        }
+    }
+
+    /// Show the dialog; returns the index of the clicked button.
+    pub fn run(&self, buttons: &[&str]) -> usize {
+        let a = NSAlert::new(self.mtm);
+        a.setMessageText(&s(&self.title));
+        a.setInformativeText(&s(&self.text));
+        for b in buttons {
+            a.addButtonWithTitle(&s(b));
+        }
+        let h: f64 = self.rows.iter().map(|r| r.0).sum();
+        let v = NSView::initWithFrame(NSView::alloc(self.mtm), rect(0.0, 0.0, self.width, h));
+        let mut y = h;
+        for (rh, views) in &self.rows {
+            y -= rh;
+            for view in views {
+                let f = view.frame();
+                view.setFrameOrigin(NSPoint::new(f.origin.x, y + f.origin.y));
+                v.addSubview(view);
+            }
+        }
+        a.setAccessoryView(Some(&v));
+        a.layout();
+        if let Some(Control::Field(f)) = self.controls.first() {
+            a.window().setInitialFirstResponder(Some(f));
+        }
+        (a.runModal() - FIRST).max(0) as usize
+    }
+
+    pub fn text(&self, i: usize) -> String {
+        match &self.controls[i] {
+            Control::Field(f) => f.stringValue().to_string(),
+            Control::Area(t) => t.string().to_string(),
+            Control::Popup(p) => p.titleOfSelectedItem().map(|t| t.to_string()).unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn checked(&self, i: usize) -> bool {
+        matches!(&self.controls[i], Control::Check(b) if b.state() == NSControlStateValueOn)
+    }
+
+    pub fn selected(&self, i: usize) -> usize {
+        match &self.controls[i] {
+            Control::Popup(p) => p.indexOfSelectedItem().max(0) as usize,
+            _ => 0,
+        }
+    }
+
+    pub fn color_value(&self, i: usize) -> Option<u32> {
+        match &self.controls[i] {
+            Control::Color(w) => crate::styles::color_from_ns(&w.color()),
+            _ => None,
+        }
+    }
+}
+
+/// Tools ▸ hash ▸ Generate…: text plus "treat each line as a separate string".
+pub fn hash_input(mtm: MainThreadMarker, title: &str, prompt: &str) -> Option<(String, bool)> {
+    let mut f = Form::new(mtm, title, prompt, 440.0);
+    let area = f.area("", "", 160.0);
+    let per_line = f.check("Treat each line as a separate string", false);
+    if f.run(&["Generate", "Cancel"]) != 0 {
+        return None;
+    }
+    Some((f.text(area), f.checked(per_line)))
 }

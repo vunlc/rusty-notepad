@@ -176,6 +176,19 @@ pub fn rgb_to_sci(c: u32) -> isize {
     (r | (g << 8) | (b << 16)) as isize
 }
 
+/// 0xRRGGBB → NSColor (sRGB).
+pub fn ns_color(c: u32) -> objc2::rc::Retained<objc2_app_kit::NSColor> {
+    let f = |v: u32| ((v & 0xFF) as f64) / 255.0;
+    objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(f(c >> 16), f(c >> 8), f(c), 1.0)
+}
+
+/// NSColor → 0xRRGGBB (converted to sRGB).
+pub fn color_from_ns(c: &objc2_app_kit::NSColor) -> Option<u32> {
+    let c = c.colorUsingColorSpace(&objc2_app_kit::NSColorSpace::sRGBColorSpace())?;
+    let v = |x: f64| ((x.clamp(0.0, 1.0) * 255.0).round() as u32) & 0xFF;
+    Some((v(c.redComponent()) << 16) | (v(c.greenComponent()) << 8) | v(c.blueComponent()))
+}
+
 pub fn theme_names() -> Vec<&'static str> {
     BUNDLED_THEMES.iter().map(|(n, _)| *n).collect()
 }

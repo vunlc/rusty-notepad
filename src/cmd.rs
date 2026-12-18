@@ -185,9 +185,189 @@ pub const CHARSET_CONV_BASE: isize = 14000;
 /// Window ▸ document list
 pub const TAB_BASE: isize = 15000;
 
+
+// --- Added for the remaining Notepad++ features ---------------------------
+pub const FILE_OPEN_FOLDER_AS_WS: isize = 122;
+pub const FILE_OPEN_DEFAULT_VIEWER: isize = 123;
+pub const FILE_CLOSEALL_BUT_PINNED: isize = 124;
+pub const FILE_PRINT: isize = 125;
+pub const FILE_PRINT_NOW: isize = 126;
+pub const FILE_CONTAINING_FOLDER_AS_WS: isize = 127;
+
+pub const EDIT_BEGIN_END_SELECT: isize = 278;
+pub const EDIT_BEGIN_END_SELECT_COLUMN: isize = 279;
+pub const EDIT_COPY_ALL_NAMES: isize = 280;
+pub const EDIT_COPY_ALL_PATHS: isize = 281;
+pub const EDIT_SORT_LOCALE_ASC: isize = 282;
+pub const EDIT_SORT_LOCALE_DESC: isize = 283;
+pub const EDIT_SORT_LEN_ASC: isize = 284;
+pub const EDIT_SORT_LEN_DESC: isize = 285;
+pub const EDIT_FUNC_COMPLETION: isize = 286;
+pub const EDIT_PARAM_HINT: isize = 287;
+pub const EDIT_PARAM_PREV: isize = 288;
+pub const EDIT_PARAM_NEXT: isize = 289;
+pub const EDIT_PATH_COMPLETION: isize = 290;
+pub const EDIT_PASTE_HTML: isize = 291;
+pub const EDIT_PASTE_RTF: isize = 292;
+pub const EDIT_COPY_BINARY: isize = 293;
+pub const EDIT_CUT_BINARY: isize = 294;
+pub const EDIT_PASTE_BINARY: isize = 295;
+pub const EDIT_OPEN_SELECTED_FOLDER: isize = 296;
+pub const EDIT_REDACT: isize = 297;
+pub const EDIT_CHANGE_SEARCH_ENGINE: isize = 298;
+/// Multi-select All / Next: +0 ignore case & whole word, +1 match case,
+/// +2 whole word, +3 match case & whole word
+pub const EDIT_MULTISEL_ALL_BASE: isize = 1100;
+pub const EDIT_MULTISEL_NEXT_BASE: isize = 1110;
+pub const EDIT_MULTISEL_UNDO: isize = 1120;
+pub const EDIT_MULTISEL_SKIP: isize = 1121;
+pub const EDIT_COLUMN_MODE_TIP: isize = 1122;
+pub const EDIT_CHAR_PANEL: isize = 1123;
+pub const EDIT_CLIPBOARD_HISTORY: isize = 1124;
+pub const EDIT_READONLY_ALL: isize = 1125;
+pub const EDIT_CLEAR_READONLY_ALL: isize = 1126;
+pub const EDIT_SYSTEM_READONLY: isize = 1127;
+
+pub const SEARCH_VOLATILE_NEXT: isize = 313;
+pub const SEARCH_VOLATILE_PREV: isize = 314;
+pub const SEARCH_INCREMENTAL: isize = 315;
+pub const SEARCH_CHANGED_NEXT: isize = 316;
+pub const SEARCH_CHANGED_PREV: isize = 317;
+pub const SEARCH_CLEAR_CHANGE_HISTORY: isize = 318;
+pub const SEARCH_BOOKMARK_PASTE: isize = 330;
+pub const SEARCH_FIND_CHAR_RANGE: isize = 331;
+/// Style One Token using style 1..5
+pub const SEARCH_MARK_ONE_BASE: isize = 360;
+/// Jump Up / Down: +0 = Find Mark Style, +1..5 = style n
+pub const SEARCH_JUMP_UP_BASE: isize = 370;
+pub const SEARCH_JUMP_DOWN_BASE: isize = 380;
+/// Copy Styled Text: +0 = all styles, +1..5 = style n, +6 = Find Mark Style
+pub const SEARCH_COPY_STYLED_BASE: isize = 390;
+
+pub const VIEW_POSTIT: isize = 428;
+pub const VIEW_DISTRACTION_FREE: isize = 429;
+/// Function List, Document Map, Document List, Folder as Workspace,
+/// Project Panel 1..3, Clipboard History, Character Panel (panels::PANEL_IDS)
+pub const VIEW_PANEL_BASE: isize = 450;
+pub const DOCK_CLOSE: isize = 460;
+/// View Current File in: +0 Safari, +1 Chrome, +2 Firefox, +3 Edge
+pub const VIEW_IN_BROWSER_BASE: isize = 1200;
+pub const VIEW_SHOW_NPC: isize = 1210;
+pub const VIEW_SHOW_CC: isize = 1211;
+pub const VIEW_WRAP_SYMBOL: isize = 1212;
+pub const VIEW_ZOOM_SYNC: isize = 1213;
+pub const VIEW_MOVE_OTHER: isize = 1214;
+pub const VIEW_CLONE_OTHER: isize = 1215;
+pub const VIEW_MOVE_NEW_INSTANCE: isize = 1216;
+pub const VIEW_OPEN_NEW_INSTANCE: isize = 1217;
+/// Tab ▸ 1st..9th Tab
+pub const VIEW_TAB_N_BASE: isize = 1220;
+pub const VIEW_TAB_FIRST: isize = 1230;
+pub const VIEW_TAB_LAST: isize = 1231;
+pub const VIEW_TAB_MOVE_START: isize = 1232;
+pub const VIEW_TAB_MOVE_END: isize = 1233;
+/// Tab colour: +0 remove, +1..5
+pub const VIEW_TAB_COLOR_BASE: isize = 1240;
+pub const VIEW_TAB_PIN: isize = 1246;
+pub const VIEW_FOCUS_OTHER: isize = 1247;
+pub const VIEW_HIDE_LINES: isize = 1248;
+pub const VIEW_SYNC_V: isize = 1250;
+pub const VIEW_SYNC_H: isize = 1251;
+pub const VIEW_RTL: isize = 1252;
+pub const VIEW_LTR: isize = 1253;
+pub const VIEW_MONITOR: isize = 1254;
+
+pub const SETTINGS_STYLE_CONFIG: isize = 602;
+pub const SETTINGS_SHORTCUT_MAPPER: isize = 603;
+pub const SETTINGS_IMPORT_PLUGIN: isize = 604;
+pub const SETTINGS_IMPORT_THEME: isize = 605;
+pub const SETTINGS_EDIT_CONTEXT_MENU: isize = 606;
+pub const SETTINGS_UDL: isize = 607;
+pub const SETTINGS_OPEN_PLUGINS_DIR: isize = 608;
+pub const SETTINGS_IMPORT_UDL: isize = 609;
+
+pub const MACRO_SAVE: isize = 704;
+pub const MACRO_DELETE: isize = 705;
+
+pub const HELP_CMDLINE: isize = 803;
+pub const HELP_MANUAL: isize = 804;
+pub const HELP_FORUM: isize = 805;
+pub const HELP_DEBUG_INFO: isize = 806;
+
+/// Tools ▸ MD5 / SHA-1 / SHA-256 / SHA-512: base + algo*3 + (0 generate,
+/// 1 from files, 2 selection to clipboard)
+pub const TOOL_HASH_BASE: isize = 1300;
+
+pub const RUN_RUN: isize = 1400;
+pub const RUN_MANAGE: isize = 1401;
+
+/// Window ▸ Sort By: +0 name A-Z, +1 name Z-A, +2 path A-Z, +3 path Z-A,
+/// +4 type A-Z, +5 type Z-A, +6 length asc, +7 length desc, +8 mtime asc,
+/// +9 mtime desc
+pub const WINDOW_SORT_BASE: isize = 1500;
+pub const WINDOW_WINDOWS: isize = 1510;
+pub const WINDOW_RECENT: isize = 1511;
+
+// Panel commands
+pub const DOCK_SELECT_BASE: isize = 16000;
+pub const PANEL_EXPAND_ALL: isize = 16050;
+pub const PANEL_COLLAPSE_ALL: isize = 16051;
+pub const FUNCLIST_RELOAD: isize = 16100;
+pub const FUNCLIST_SORT: isize = 16101;
+pub const FUNCLIST_FILTER: isize = 16102;
+pub const FUNCLIST_COPY: isize = 16103;
+pub const DOCLIST_CLOSE: isize = 16104;
+pub const WS_ADD_FOLDER: isize = 16110;
+pub const WS_REMOVE_ALL: isize = 16111;
+pub const WS_REFRESH: isize = 16112;
+pub const WS_REMOVE: isize = 16113;
+pub const WS_COPY_PATH: isize = 16114;
+pub const WS_COPY_NAME: isize = 16115;
+pub const WS_REVEAL: isize = 16116;
+pub const WS_FIND_IN_FILES: isize = 16117;
+pub const WS_OPEN: isize = 16118;
+pub const WS_TERMINAL: isize = 16119;
+pub const PROJ_NEW_WS: isize = 16130;
+pub const PROJ_OPEN_WS: isize = 16131;
+pub const PROJ_RELOAD_WS: isize = 16132;
+pub const PROJ_SAVE_WS: isize = 16133;
+pub const PROJ_SAVEAS_WS: isize = 16134;
+pub const PROJ_SAVECOPY_WS: isize = 16135;
+pub const PROJ_ADD_PROJECT: isize = 16136;
+pub const PROJ_RENAME: isize = 16137;
+pub const PROJ_ADD_FOLDER: isize = 16138;
+pub const PROJ_ADD_FILES: isize = 16139;
+pub const PROJ_ADD_DIR: isize = 16140;
+pub const PROJ_REMOVE: isize = 16141;
+pub const PROJ_MOVE_UP: isize = 16142;
+pub const PROJ_MOVE_DOWN: isize = 16143;
+pub const PROJ_OPEN_FILE: isize = 16144;
+pub const PROJ_MODIFY_PATH: isize = 16145;
+pub const CLIP_CLEAR: isize = 16150;
+pub const CLIP_INSERT: isize = 16151;
+pub const CLIP_REMOVE: isize = 16152;
+pub const PROJ_MENU_BASE: isize = 16160;
+pub const PROJ_EDIT_MENU_BASE: isize = 16170;
+pub const INCSEARCH_BASE: isize = 16200;
+
+/// Macro ▸ saved macros
+pub const MACRO_SAVED_BASE: isize = 17000;
+/// Run ▸ saved commands
+pub const RUN_SAVED_BASE: isize = 17100;
+/// Language ▸ User Defined Language ▸ (index)
+pub const LANG_UDL_BASE: isize = 18000;
+pub const LANG_UDL_FOLDER: isize = 17999;
+/// Plugins ▸ plugin p, command c: base + p*100 + c
+pub const PLUGIN_BASE: isize = 20000;
+pub const PLUGIN_END: isize = 30000;
+
+pub fn is_panel_command(id: isize) -> bool {
+    id == DOCK_CLOSE || (DOCK_SELECT_BASE..MACRO_SAVED_BASE).contains(&id)
+}
+
 /// Commands whose effect can be recorded in a macro (like Notepad++, which
 /// records menu commands of the Edit menu along with Scintilla messages).
 pub fn is_recordable(id: isize) -> bool {
-    (200..300).contains(&id) && !matches!(id, EDIT_COLUMN_EDITOR | EDIT_SET_READONLY | EDIT_COPY_FULLPATH | EDIT_COPY_FILENAME | EDIT_COPY_DIRPATH | EDIT_SEARCH_ON_INTERNET | EDIT_OPEN_SELECTED_FILE | EDIT_INSERT_DATETIME_CUSTOM)
+    (200..278).contains(&id) && !matches!(id, EDIT_COLUMN_EDITOR | EDIT_SET_READONLY | EDIT_COPY_FULLPATH | EDIT_COPY_FILENAME | EDIT_COPY_DIRPATH | EDIT_SEARCH_ON_INTERNET | EDIT_OPEN_SELECTED_FILE | EDIT_INSERT_DATETIME_CUSTOM)
         || matches!(id, SEARCH_FIND_NEXT | SEARCH_FIND_PREV | SEARCH_SELECT_FIND_NEXT | SEARCH_SELECT_FIND_PREV)
 }

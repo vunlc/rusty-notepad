@@ -46,6 +46,7 @@ pub fn indic_mark_style(n: usize) -> usize {
 }
 
 const TABBAR_H: f64 = 30.0;
+pub const SPLITTER_W: f64 = 5.0;
 const STATUS_H: f64 = 22.0;
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -76,6 +77,15 @@ pub struct Doc {
     pub missing_reported: bool,
     /// A lexer has been attached to the Scintilla document.
     pub lexer_set: bool,
+    /// Pinned tab (Notepad++ 8.8+): kept at the front, skipped by Close All
+    /// but Pinned.
+    pub pinned: bool,
+    /// Tab colour 1..5.
+    pub tab_color: Option<u8>,
+    /// User Defined Language applied to this document (name).
+    pub udl: Option<String>,
+    /// View ▸ Monitoring (tail -f).
+    pub monitoring: bool,
 }
 
 impl Doc {
@@ -95,7 +105,7 @@ impl Doc {
 
 /// Macro recorder state (kept apart from App so that recording works even
 /// while App is borrowed).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MacroStep {
     Sci { msg: i64, w: usize, l: isize, text: Option<String> },
     Cmd(isize),
@@ -138,6 +148,7 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     });
     if r.is_some() {
         flush_pending();
+        crate::plugins_host::flush();
     }
     r
 }
@@ -168,6 +179,11 @@ fn mark_pending(flag: u32) {
 }
 
 pub fn dispatch(id: isize) {
+    // Plugin commands run with the app released (they call back into it).
+    if (cmd::PLUGIN_BASE..cmd::PLUGIN_END).contains(&id) {
+        crate::plugins_host::run(id);
+        return;
+    }
     let recording = MACRO.with(|m| m.borrow().recording);
     if recording && cmd::is_recordable(id) {
         MACRO.with(|m| {
@@ -202,7 +218,10 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
         let code = crate::selftest::run(&mut app, &dir);
         std::process::exit(code);
     }
+    let plugin_errors = crate::plugins_host::init(&app.sci, &app.other.sci, None);
+    app.build_dynamic_main_menus();
     app.startup();
+    app.restore_panels();
     APP.with(|cell| *cell.borrow_mut() = Some(app));
     let pending: Vec<PathBuf> = PENDING_OPEN.with(|p| std::mem::take(&mut *p.borrow_mut()));
     with_app(|a| {
@@ -215,6 +234,12 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
     // Periodic backup (Notepad++ snapshot timer).
     unsafe {
         let _ = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(30.0, delegate, sel!(backupTimer:), None, true);
+        let _ = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(1.0, delegate, sel!(panelTimer:), None, true);
+    }
+    crate::plugins_host::notify(crate::plugins::nppm::NPPN_READY, 0);
+    crate::plugins_host::flush();
+    if !plugin_errors.is_empty() {
+        eprintln!("Plugin load errors:\n{}", plugin_errors.join("\n"));
     }
     #[allow(deprecated)]
     nsapp.activateIgnoringOtherApps(true);
@@ -222,7 +247,7 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
 
 pub fn on_sci_notification(which: u8, n: &SCNotification) {
     // Macro recording must work regardless of App borrow state.
-    if which == 0 && n.code as i64 == SCN_MACRORECORD {
+    if (which == 0 || which == 2) && n.code as i64 == SCN_MACRORECORD {
         MACRO.with(|m| {
             let mut m = m.borrow_mut();
             if m.recording && m.suppress == 0 {
@@ -237,6 +262,7 @@ pub fn on_sci_notification(which: u8, n: &SCNotification) {
         return;
     }
     let handled = with_app(|a| a.handle_notification(which, n));
+    crate::plugins_host::forward_sci(which, n);
     if handled.is_none() {
         match n.code as i64 {
             SCN_SAVEPOINTREACHED | SCN_SAVEPOINTLEFT => mark_pending(PENDING_CHROME),
@@ -256,10 +282,29 @@ pub struct StatusBar {
     pub mode: Retained<NSTextField>,
 }
 
+/// The inactive editor view (Notepad++'s second `ScintillaEditView` +
+/// `DocTabView`). The active view always lives in `App::sci`, `App::tabbar`,
+/// `App::docs` and `App::cur`; switching views swaps the two.
+pub struct Pane {
+    pub sci: Sci,
+    pub tabbar: Retained<TabBarView>,
+    pub docs: Vec<Doc>,
+    pub cur: usize,
+}
+
 pub struct App {
     pub mtm: MainThreadMarker,
     pub window: Retained<NSWindow>,
     pub sci: Sci,
+    /// The other view (empty `docs` = not split).
+    pub other: Pane,
+    /// Which view is active: 0 = main (left), 1 = second (right).
+    pub active_pane: u8,
+    pub sync_v: bool,
+    pub sync_h: bool,
+    pub(crate) last_first_line: isize,
+    pub(crate) last_x_offset: isize,
+    pub splitter: Retained<crate::views::SplitterView>,
     pub results: Sci,
     pub results_visible: bool,
     pub results_targets: Vec<Option<ResultTarget>>,
@@ -278,6 +323,19 @@ pub struct App {
     pub always_on_top: bool,
     pub line_num_digits: usize,
     pub last_smart_word: String,
+    pub panels: crate::panels::Panels,
+    pub distraction_free: bool,
+    pub completer: crate::autocomplete::AutoCompleter,
+    /// Most-recently-used document ids (last = current), for Window ▸ Recent Window.
+    pub mru: Vec<u64>,
+    pub begin_select: Option<(usize, bool)>,
+    pub postit: Option<crate::extras::PostIt>,
+    pub find_char_range_last: String,
+    /// User Defined Languages (built-in samples + user folder).
+    pub udls: Vec<crate::udl::UserLang>,
+    pub incsearch: Option<crate::incsearch::IncSearchBar>,
+    /// -notabbar on the command line.
+    pub no_tabbar: bool,
 }
 
 impl App {
@@ -314,17 +372,28 @@ impl App {
         let content = window.contentView().expect("content view");
         let b = content.bounds();
         let sci = Sci::new(mtm, b);
+        let sci2 = Sci::new(mtm, b);
         let results = Sci::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(b.size.width, 0.0)));
         let d0 = SciDelegate::new(mtm, 0);
         let d1 = SciDelegate::new(mtm, 1);
+        let d2 = SciDelegate::new(mtm, 2);
         sci.set_delegate(d0.as_ref());
         results.set_delegate(d1.as_ref());
+        sci2.set_delegate(d2.as_ref());
         content.addSubview(&sci.view);
+        content.addSubview(&sci2.view);
         content.addSubview(&results.view);
         results.view.setHidden(true);
+        sci2.view.setHidden(true);
 
-        let tabbar = TabBarView::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(b.size.width, TABBAR_H)));
+        let tabbar = TabBarView::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(b.size.width, TABBAR_H)), 0);
         content.addSubview(&tabbar);
+        let tabbar2 = TabBarView::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(b.size.width, TABBAR_H)), 1);
+        content.addSubview(&tabbar2);
+        tabbar2.setHidden(true);
+        let splitter = crate::views::SplitterView::new(mtm, crate::views::SPLIT_EDITORS);
+        content.addSubview(&splitter);
+        splitter.setHidden(true);
 
         let sv = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(b.size.width, STATUS_H)));
         let mk = |x: f64, w: f64| ui::make_label(mtm, NSRect::new(NSPoint::new(x, 3.0), NSSize::new(w, 16.0)));
@@ -344,17 +413,25 @@ impl App {
         content.setAutoresizesSubviews(false);
         let _ = NSAutoresizingMaskOptions::ViewWidthSizable;
 
+        let panels = crate::panels::Panels::new(mtm, &content);
         let theme = if settings.theme == "Default" { Theme::default_theme() } else { Theme::load(&settings.theme) };
         let mut app = App {
             mtm,
             window,
             sci,
+            other: Pane { sci: sci2, tabbar: tabbar2, docs: Vec::new(), cur: 0 },
+            active_pane: 0,
+            sync_v: false,
+            sync_h: false,
+            last_first_line: 0,
+            last_x_offset: 0,
+            splitter,
             results,
             results_visible: false,
             results_targets: Vec::new(),
             tabbar,
             status,
-            _sci_delegates: vec![d0, d1],
+            _sci_delegates: vec![d0, d1, d2],
             docs: Vec::new(),
             cur: 0,
             settings,
@@ -367,6 +444,16 @@ impl App {
             always_on_top: false,
             line_num_digits: 0,
             last_smart_word: String::new(),
+            panels,
+            distraction_free: false,
+            completer: crate::autocomplete::AutoCompleter::new(),
+            mru: Vec::new(),
+            begin_select: None,
+            postit: None,
+            find_char_range_last: "128-255".into(),
+            udls: Vec::new(),
+            incsearch: None,
+            no_tabbar: false,
         };
         app.init_editor();
         app.init_results_view();
@@ -383,18 +470,51 @@ impl App {
         let Some(content) = self.window.contentView() else { return };
         let b = content.bounds();
         let (w, h) = (b.size.width, b.size.height);
-        let status_h = if self.settings.show_status_bar { STATUS_H } else { 0.0 };
-        let tab_h = if self.settings.show_tab_bar { TABBAR_H } else { 0.0 };
+        let df = self.distraction_free;
+        let show_status = self.settings.show_status_bar && !df;
+        let show_tabs = self.settings.show_tab_bar && !df && !self.no_tabbar;
+        let status_h = if show_status { STATUS_H } else { 0.0 };
+        let tab_h = if show_tabs { TABBAR_H } else { 0.0 };
         let results_h = if self.results_visible { (h * 0.28).clamp(120.0, 320.0) } else { 0.0 };
-        self.status.view.setHidden(!self.settings.show_status_bar);
-        self.tabbar.setHidden(!self.settings.show_tab_bar);
+        let inc_h = if self.incsearch_visible() { crate::incsearch::INCSEARCH_H } else { 0.0 };
+        if let Some(bar) = &self.incsearch {
+            bar.view.setFrame(NSRect::new(NSPoint::new(0.0, status_h + results_h), NSSize::new(w, inc_h)));
+        }
+        self.status.view.setHidden(!show_status);
         self.results.view.setHidden(!self.results_visible);
         self.status.view.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, status_h)));
         self.results.view.setFrame(NSRect::new(NSPoint::new(0.0, status_h), NSSize::new(w, results_h)));
-        let ed_y = status_h + results_h;
-        self.sci.view.setFrame(NSRect::new(NSPoint::new(0.0, ed_y), NSSize::new(w, (h - ed_y - tab_h).max(0.0))));
-        self.tabbar.setFrame(NSRect::new(NSPoint::new(0.0, h - tab_h), NSSize::new(w, tab_h)));
+        let ed_y = status_h + results_h + inc_h;
+        // Editor area, minus the docking panels.
+        let (ed_x, ed_w) = self.layout_docks(ed_y, h - ed_y, w);
+        let ed_h = (h - ed_y - tab_h).max(0.0);
+        let split = !self.other.docs.is_empty();
+        let (left_w, right_x) = if split {
+            let lw = ((ed_w - SPLITTER_W) * self.settings.split_ratio.clamp(0.1, 0.9)).round();
+            (lw, ed_x + lw + SPLITTER_W)
+        } else {
+            (ed_w, ed_x + ed_w)
+        };
+        let right_w = (ed_x + ed_w - right_x).max(0.0);
+        let (p0_sci, p0_tab, p1_sci, p1_tab) = if self.active_pane == 0 {
+            (&self.sci.view, &self.tabbar, &self.other.sci.view, &self.other.tabbar)
+        } else {
+            (&self.other.sci.view, &self.other.tabbar, &self.sci.view, &self.tabbar)
+        };
+        p0_sci.setFrame(NSRect::new(NSPoint::new(ed_x, ed_y), NSSize::new(left_w, ed_h)));
+        p0_tab.setFrame(NSRect::new(NSPoint::new(ed_x, h - tab_h), NSSize::new(left_w, tab_h)));
+        p0_sci.setHidden(false);
+        p0_tab.setHidden(!show_tabs);
+        p1_sci.setHidden(!split);
+        p1_tab.setHidden(!split || !show_tabs);
+        if split {
+            p1_sci.setFrame(NSRect::new(NSPoint::new(right_x, ed_y), NSSize::new(right_w, ed_h)));
+            p1_tab.setFrame(NSRect::new(NSPoint::new(right_x, h - tab_h), NSSize::new(right_w, tab_h)));
+        }
+        self.splitter.setHidden(!split);
+        self.splitter.setFrame(NSRect::new(NSPoint::new(ed_x + left_w, ed_y), NSSize::new(SPLITTER_W, h - ed_y)));
         self.tabbar.setNeedsDisplay(true);
+        self.other.tabbar.setNeedsDisplay(true);
 
         // Status bar fields, right-aligned like Notepad++'s.
         let widths = [40.0, 110.0, 110.0, 270.0, 190.0];
@@ -412,78 +532,8 @@ impl App {
     // ------------------------------------------------------------------
 
     fn init_editor(&mut self) {
-        let s = &self.sci;
-        s.send(SCI_SETCODEPAGE, SC_CP_UTF8 as usize, 0);
-        s.send(SCI_SETMODEVENTMASK, 0, 0);
-        s.send(SCI_SETMULTIPLESELECTION, 1, 0);
-        s.send(SCI_SETADDITIONALSELECTIONTYPING, 1, 0);
-        s.send(SCI_SETMULTIPASTE, SC_MULTIPASTE_EACH as usize, 0);
-        s.send(SCI_SETVIRTUALSPACEOPTIONS, SCVS_RECTANGULARSELECTION as usize, 0);
-        s.send(SCI_SETMOUSESELECTIONRECTANGULARSWITCH, 1, 0);
-        s.send(SCI_SETSCROLLWIDTHTRACKING, 1, 0);
-        s.send(SCI_SETSCROLLWIDTH, 1, 0);
-        s.send(SCI_SETENDATLASTLINE, 1, 0);
-        s.send(SCI_SETCARETWIDTH, 2, 0);
-        s.send(SCI_SETCARETLINEVISIBLEALWAYS, 1, 0);
-        s.send(SCI_SETWRAPVISUALFLAGS, SC_WRAPVISUALFLAG_END as usize, 0);
-        s.send(SCI_SETWRAPINDENTMODE, SC_WRAPINDENT_SAME as usize, 0);
-        s.send(SCI_SETAUTOMATICFOLD, (SC_AUTOMATICFOLD_SHOW | SC_AUTOMATICFOLD_CHANGE) as usize, 0);
-        s.send(SCI_SETFOLDFLAGS, SC_FOLDFLAG_LINEAFTER_CONTRACTED as usize, 0);
-        s.send(SCI_AUTOCSETIGNORECASE, 1, 0);
-        s.send(SCI_AUTOCSETMAXHEIGHT, 10, 0);
-        s.send(SCI_SETMARGINS, 4, 0);
-
-        // Margins
-        s.send(SCI_SETMARGINTYPEN, MARGIN_LINENUM, SC_MARGIN_NUMBER as isize);
-        s.send(SCI_SETMARGINTYPEN, MARGIN_BOOKMARK, SC_MARGIN_SYMBOL as isize);
-        s.send(SCI_SETMARGINMASKN, MARGIN_BOOKMARK, 1 << MARK_BOOKMARK);
-        s.send(SCI_SETMARGINSENSITIVEN, MARGIN_BOOKMARK, 1);
-        s.send(SCI_SETMARGINTYPEN, MARGIN_HISTORY, SC_MARGIN_SYMBOL as isize);
-        let hist_mask = (1 << SC_MARKNUM_HISTORY_REVERTED_TO_ORIGIN)
-            | (1 << SC_MARKNUM_HISTORY_SAVED)
-            | (1 << SC_MARKNUM_HISTORY_MODIFIED)
-            | (1 << SC_MARKNUM_HISTORY_REVERTED_TO_MODIFIED);
-        s.send(SCI_SETMARGINMASKN, MARGIN_HISTORY, hist_mask);
-        s.send(SCI_SETMARGINTYPEN, MARGIN_FOLD, SC_MARGIN_SYMBOL as isize);
-        s.send(SCI_SETMARGINMASKN, MARGIN_FOLD, SC_MASK_FOLDERS as isize);
-        s.send(SCI_SETMARGINSENSITIVEN, MARGIN_FOLD, 1);
-        s.send(SCI_SETMARGINSENSITIVEN, MARGIN_LINENUM, 0);
-
-        // Bookmark marker
-        s.send(SCI_MARKERDEFINE, MARK_BOOKMARK, SC_MARK_BOOKMARK as isize);
-        s.send(SCI_MARKERSETFORE, MARK_BOOKMARK, rgb_to_sci(0x1E5AA8));
-        s.send(SCI_MARKERSETBACK, MARK_BOOKMARK, rgb_to_sci(0x4A90E2));
-
-        // Folder markers: "box tree" style (Notepad++ default).
-        let fold_markers = [
-            (SC_MARKNUM_FOLDEROPEN, SC_MARK_BOXMINUS),
-            (SC_MARKNUM_FOLDER, SC_MARK_BOXPLUS),
-            (SC_MARKNUM_FOLDERSUB, SC_MARK_VLINE),
-            (SC_MARKNUM_FOLDERTAIL, SC_MARK_LCORNER),
-            (SC_MARKNUM_FOLDEREND, SC_MARK_BOXPLUSCONNECTED),
-            (SC_MARKNUM_FOLDEROPENMID, SC_MARK_BOXMINUSCONNECTED),
-            (SC_MARKNUM_FOLDERMIDTAIL, SC_MARK_TCORNER),
-        ];
-        for (m, sym) in fold_markers {
-            s.send(SCI_MARKERDEFINE, m as usize, sym as isize);
-        }
-        s.send(SCI_MARKERENABLEHIGHLIGHT, 1, 0);
-
-        // Indicators
-        for (ind, style) in [
-            (INDIC_FOUND, INDIC_ROUNDBOX),
-            (INDIC_SMART, INDIC_ROUNDBOX),
-            (indic_mark_style(1), INDIC_ROUNDBOX),
-            (indic_mark_style(2), INDIC_ROUNDBOX),
-            (indic_mark_style(3), INDIC_ROUNDBOX),
-            (indic_mark_style(4), INDIC_ROUNDBOX),
-            (indic_mark_style(5), INDIC_ROUNDBOX),
-        ] {
-            s.send(SCI_INDICSETSTYLE, ind, style as isize);
-            s.send(SCI_INDICSETALPHA, ind, 100);
-            s.send(SCI_INDICSETOUTLINEALPHA, ind, 150);
-            s.send(SCI_INDICSETUNDER, ind, 1);
-        }
+        init_editor_view(&self.sci);
+        init_editor_view(&self.other.sci);
         self.apply_view_settings();
     }
 
@@ -516,8 +566,15 @@ impl App {
 
     /// Apply view-level options that don't depend on the document.
     pub fn apply_view_settings(&mut self) {
-        let st = self.settings.clone();
-        let s = &self.sci;
+        apply_view_settings_to(&self.sci, &self.settings);
+        apply_view_settings_to(&self.other.sci, &self.settings);
+        self.line_num_digits = 0;
+        self.update_line_number_width();
+    }
+}
+
+fn apply_view_settings_to(s: &Sci, st: &Settings) {
+    {
         s.send(SCI_SETWRAPMODE, if st.word_wrap { SC_WRAP_WORD as usize } else { 0 }, 0);
         s.send(SCI_SETVIEWWS, if st.show_whitespace { SCWS_VISIBLEALWAYS as usize } else { 0 }, 0);
         s.send(SCI_SETVIEWEOL, st.show_eol as usize, 0);
@@ -533,9 +590,31 @@ impl App {
         } else {
             s.send(SCI_SETEDGEMODE, EDGE_NONE as usize, 0);
         }
-        self.line_num_digits = 0;
-        self.update_line_number_width();
+        s.send(SCI_SETWRAPVISUALFLAGS, if st.show_wrap_symbol { SC_WRAPVISUALFLAG_END as usize } else { 0 }, 0);
+        s.send(SCI_SETVIEWWS, if st.show_whitespace { SCWS_VISIBLEALWAYS as usize } else { 0 }, 0);
+        // Non-printing characters / control characters & Unicode EOL
+        // (ScintillaEditView::showNpc / showCcUniEol).
+        s.call(SCI_CLEARALLREPRESENTATIONS);
+        if st.show_npc {
+            for (k, abbr) in crate::npc::NON_PRINTING {
+                s.set_representation(k, abbr);
+            }
+        }
+        for (k, abbr) in crate::npc::CC_UNI_EOL {
+            if k[0] == 0 {
+                continue;
+            }
+            if st.show_cc_unicode_eol {
+                s.set_representation(k, abbr);
+            } else {
+                s.set_representation(k, "\u{200B}");
+                s.send_bytes_key(SCI_SETREPRESENTATIONAPPEARANCE, k, SC_REPRESENTATION_PLAIN as isize);
+            }
+        }
     }
+}
+
+impl App {
 
     /// Dynamic line-number margin width (Notepad++ "dynamic width").
     pub fn update_line_number_width(&mut self) {
@@ -650,6 +729,11 @@ impl App {
             }
         }
         apply_theme_to(&self.results, &self.theme, &self.settings, "searchResult");
+        if self.is_split() {
+            let lang = self.other.docs[self.other.cur].lang.clone();
+            apply_theme_to(&self.other.sci, &self.theme, &self.settings, &lang);
+        }
+        self.panels_theme_changed();
         self.results.send(SCI_SETMARGINWIDTHN, 0, 0);
         self.tabbar.setNeedsDisplay(true);
     }
@@ -690,6 +774,10 @@ impl App {
             state: ViewState::default(),
             missing_reported: false,
             lexer_set: false,
+            pinned: false,
+            tab_color: None,
+            udl: None,
+            monitoring: false,
         });
         self.docs.len() - 1
     }
@@ -707,7 +795,7 @@ impl App {
         self.sci.send(SCI_SETCHANGEHISTORY, flags as usize, 0);
     }
 
-    fn save_view_state(&mut self) {
+    pub(crate) fn save_view_state(&mut self) {
         if self.cur >= self.docs.len() {
             return;
         }
@@ -749,8 +837,10 @@ impl App {
         self.sci.set_sel(st.anchor, st.caret);
         self.sci.send(SCI_SETXOFFSET, st.x_offset.max(0) as usize, 0);
         self.sci.send(SCI_SETFIRSTVISIBLELINE, st.first_line, 0);
+        self.reset_scroll_tracking();
         self.refresh_chrome();
         self.on_update_ui(true);
+        self.panels_doc_changed();
     }
 
     pub fn is_dirty(&self, idx: usize) -> bool {
@@ -790,6 +880,24 @@ impl App {
 
     /// Notepad_plus::doOpen.
     pub fn open_file(&mut self, path: &Path) -> Result<usize, String> {
+        if let Some(i) = self.find_doc_by_path(path) {
+            self.switch_to(i);
+            return Ok(i);
+        }
+        // Already open in the other view: go there (Notepad++ behaviour).
+        if self.with_other_pane(|a| a.find_doc_by_path(path)).flatten().is_some() {
+            let p = self.active_pane ^ 1;
+            self.activate_pane(p);
+            if let Some(i) = self.find_doc_by_path(path) {
+                self.switch_to(i);
+                return Ok(i);
+            }
+        }
+        self.open_file_here(path)
+    }
+
+    /// Open `path` in the active view (no check of the other view).
+    pub(crate) fn open_file_here(&mut self, path: &Path) -> Result<usize, String> {
         if let Some(i) = self.find_doc_by_path(path) {
             self.switch_to(i);
             return Ok(i);
@@ -953,6 +1061,8 @@ impl App {
             self.switch_to(idx);
         }
         self.sci.call(SCI_SETSAVEPOINT);
+        let sd = self.docs[idx].sci_doc;
+        self.set_modified_flag(sd, false);
         let d = &mut self.docs[idx];
         d.force_dirty = false;
         d.modified = false;
@@ -1001,19 +1111,40 @@ impl App {
     }
 
     pub fn save_all(&mut self) {
-        for i in 0..self.docs.len() {
-            if self.is_dirty(i) {
-                if !self.save_doc(i) {
-                    break;
-                }
-            }
+        let ok = self.save_all_pane();
+        if ok {
+            self.with_other_pane(|a| a.save_all_pane());
         }
         self.refresh_chrome();
+    }
+
+    fn save_all_pane(&mut self) -> bool {
+        for i in 0..self.docs.len() {
+            if self.is_dirty(i) && !self.save_doc(i) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Close without prompting.
     pub(crate) fn close_doc_silently(&mut self, idx: usize) {
         if idx >= self.docs.len() {
+            return;
+        }
+        if self.docs.len() == 1 && !self.other.docs.is_empty() {
+            // The view becomes empty: the other view takes over.
+            let d = self.docs.remove(0);
+            if let Some(p) = &d.path {
+                if !self.other.docs.iter().any(|o| o.sci_doc == d.sci_doc) {
+                    self.closed.push(p.clone());
+                }
+            }
+            self.sci.send(SCI_SETDOCPOINTER, 0, 0);
+            self.sci.send(SCI_RELEASEDOCUMENT, 0, d.sci_doc);
+            self.cur = 0;
+            self.swap_raw();
+            self.after_view_change();
             return;
         }
         if self.docs.len() == 1 {
@@ -1026,7 +1157,9 @@ impl App {
         }
         let d = self.docs.remove(idx);
         if let Some(p) = &d.path {
-            self.closed.push(p.clone());
+            if !self.other.docs.iter().any(|o| o.sci_doc == d.sci_doc) {
+                self.closed.push(p.clone());
+            }
         }
         if self.cur > idx {
             self.cur -= 1;
@@ -1043,7 +1176,7 @@ impl App {
         if idx >= self.docs.len() {
             return true;
         }
-        if self.is_dirty(idx) {
+        if self.is_dirty(idx) && !self.has_clone_in_other(idx) {
             if idx != self.cur {
                 self.switch_to(idx);
             }
@@ -1101,10 +1234,31 @@ impl App {
         if self.docs.is_empty() {
             return;
         }
+        self.sync_clones();
+        let id = self.docs[self.cur].id;
+        if self.mru.last() != Some(&id) {
+            self.mru.retain(|&x| x != id);
+            self.mru.push(id);
+            if self.mru.len() > 64 {
+                self.mru.remove(0);
+            }
+        }
         let tabs: Vec<TabInfo> = (0..self.docs.len())
-            .map(|i| TabInfo { title: self.docs[i].display_name(), dirty: self.is_dirty(i), read_only: self.docs[i].read_only })
+            .map(|i| TabInfo {
+                title: self.docs[i].display_name(),
+                dirty: self.is_dirty(i),
+                read_only: self.docs[i].read_only,
+                pinned: self.docs[i].pinned,
+                color: self.docs[i].tab_color,
+            })
             .collect();
-        ui::update_tabs(&self.tabbar, tabs, self.cur);
+        let split = self.is_split();
+        ui::update_tabs(&self.tabbar, tabs, self.cur, true);
+        if split {
+            let other = self.other_tab_infos();
+            ui::update_tabs(&self.other.tabbar, other, self.other.cur, false);
+        }
+        self.panels_chrome_changed();
         let d = &self.docs[self.cur];
         let dirty = self.is_dirty(self.cur);
         let title = format!("{}{} - {}", if dirty { "*" } else { "" }, d.full_name(), APP_NAME);
@@ -1162,6 +1316,21 @@ impl App {
 
     fn handle_notification(&mut self, which: u8, n: &SCNotification) {
         let code = n.code as i64;
+        let pane = match which {
+            0 => Some(0u8),
+            2 => Some(1u8),
+            _ => None,
+        };
+        if let Some(p) = pane {
+            if p != self.active_pane {
+                self.handle_inactive_notification(p, n);
+                return;
+            }
+        }
+        if which >= 3 {
+            self.panel_sci_notification(which, n);
+            return;
+        }
         if which == 1 {
             if code == SCN_DOUBLECLICK {
                 let line = self.results.line_from_pos(n.position.max(0) as usize);
@@ -1175,15 +1344,29 @@ impl App {
         match code {
             SCN_SAVEPOINTREACHED | SCN_SAVEPOINTLEFT => {
                 if self.cur < self.docs.len() {
-                    self.docs[self.cur].modified = code == SCN_SAVEPOINTLEFT;
+                    let sd = self.docs[self.cur].sci_doc;
+                    self.set_modified_flag(sd, code == SCN_SAVEPOINTLEFT);
                 }
                 self.refresh_chrome();
             }
             SCN_UPDATEUI => {
                 let content_or_sel = n.updated & (SC_UPDATE_CONTENT | SC_UPDATE_SELECTION) as i32 != 0;
+                if n.updated & SC_UPDATE_CONTENT as i32 != 0 {
+                    self.panels_content_changed();
+                }
+                if n.updated & (SC_UPDATE_V_SCROLL | SC_UPDATE_H_SCROLL) as i32 != 0 {
+                    self.sync_scroll();
+                    self.panels_scrolled();
+                }
                 self.on_update_ui(content_or_sel);
+                self.autocomplete_update_ui();
             }
-            SCN_CHARADDED => self.on_char_added(n.ch),
+            SCN_CALLTIPCLICK => self.autocomplete_calltip_click(n.position as i32),
+            SCN_AUTOCSELECTION => self.autocomplete_selection(n.list_completion_method),
+            SCN_CHARADDED => {
+                self.on_char_added(n.ch);
+                self.autocomplete_char_added(n.ch);
+            }
             SCN_MARGINCLICK => {
                 let line = self.sci.line_from_pos(n.position.max(0) as usize);
                 if n.margin as usize == MARGIN_FOLD {
@@ -1196,6 +1379,9 @@ impl App {
                 self.settings.zoom = self.sci.call(SCI_GETZOOM) as i32;
                 self.line_num_digits = 0;
                 self.update_line_number_width();
+                if self.settings.zoom_sync {
+                    self.other.sci.send(SCI_SETZOOM, self.settings.zoom as usize, 0);
+                }
             }
             _ => {}
         }
@@ -1370,8 +1556,32 @@ impl App {
     /// session.json; imported session files (File ▸ Load Session) never
     /// restore snapshots and never bind documents to non-existent paths.
     pub fn restore_session(&mut self, session: &Session, trusted: bool) {
+        self.restore_pane_files(&session.files, session.active, trusted);
+        if !session.sub_files.is_empty() {
+            if !self.docs.is_empty() {
+                self.save_view_state();
+            }
+            self.swap_raw();
+            self.restore_pane_files(&session.sub_files, session.sub_active, trusted);
+            let want_sub = session.active_view == 1;
+            if self.docs.is_empty() || !want_sub {
+                if !self.docs.is_empty() {
+                    self.save_view_state();
+                }
+                self.swap_raw();
+            }
+        }
+        if self.docs.is_empty() && !self.other.docs.is_empty() {
+            self.swap_raw();
+        }
+        if !self.docs.is_empty() {
+            self.after_view_change();
+        }
+    }
+
+    fn restore_pane_files(&mut self, files: &[SessionFile], active: usize, trusted: bool) {
         let backup_root = std::fs::canonicalize(config::backup_dir()).ok();
-        for f in &session.files {
+        for f in files {
             // Snapshots must live in our own backup folder.
             let backup: Option<PathBuf> = if trusted {
                 f.backup.as_ref().and_then(|b| std::fs::canonicalize(b).ok()).filter(|b| {
@@ -1386,7 +1596,14 @@ impl App {
             if let Some(p) = &f.path {
                 let path = PathBuf::from(p);
                 if path.exists() {
-                    if let Ok(i) = self.open_file(&path) {
+                    // Open in the other view too: a clone (Notepad++ sessions
+                    // can hold the same file in both views).
+                    let in_other = self.with_other_pane(|a| a.find_doc_by_path(&path)).flatten();
+                    if let (Some(oi), None) = (in_other, self.find_doc_by_path(&path)) {
+                        let i = self.adopt_clone(oi);
+                        self.switch_to(i);
+                        idx = Some(i);
+                    } else if let Ok(i) = self.open_file_here(&path) {
                         idx = Some(i);
                     }
                 }
@@ -1446,6 +1663,8 @@ impl App {
                 self.docs[i].lang = f.lang.clone();
             }
             self.docs[i].read_only = f.read_only || self.docs[i].read_only;
+            self.docs[i].pinned = f.pinned;
+            self.docs[i].tab_color = f.tab_color;
             self.apply_doc_settings();
             self.apply_language();
             for &l in &f.bookmarks {
@@ -1458,21 +1677,47 @@ impl App {
             self.docs[i].state.first_line = f.first_visible_line;
         }
         if !self.docs.is_empty() {
-            let a = session.active.min(self.docs.len() - 1);
+            let a = active.min(self.docs.len() - 1);
             self.switch_to(a);
         }
     }
 
     /// Build the session; with `backups`, write snapshots of unsaved docs.
     pub fn build_session(&mut self, backups: bool) -> Session {
-        self.save_view_state();
         let dir = config::backup_dir();
         if backups {
             let _ = std::fs::create_dir_all(&dir);
         }
+        let mut keep_backups = Vec::new();
+        let (files, active) = self.build_pane_files(backups, &mut keep_backups);
+        let other = self.with_other_pane(|a| {
+            let r = a.build_pane_files(backups, &mut keep_backups);
+            a.restore_after_session_build();
+            r
+        });
+        let (sub_files, sub_active) = other.unwrap_or_default();
+        // Remove stale backup files.
+        if backups {
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                for e in rd.flatten() {
+                    if !keep_backups.contains(&e.path()) {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
+        if self.active_pane == 0 {
+            Session { files, active, sub_files, sub_active, active_view: 0 }
+        } else {
+            Session { files: sub_files, active: sub_active, sub_files: files, sub_active: active, active_view: 1 }
+        }
+    }
+
+    fn build_pane_files(&mut self, backups: bool, keep_backups: &mut Vec<PathBuf>) -> (Vec<SessionFile>, usize) {
+        self.save_view_state();
+        let dir = config::backup_dir();
         let cur = self.cur;
         let mut files = Vec::new();
-        let mut keep_backups = Vec::new();
         for i in 0..self.docs.len() {
             let dirty = self.is_dirty(i);
             let d = &self.docs[i];
@@ -1509,22 +1754,14 @@ impl App {
                 anchor: d.state.anchor,
                 bookmarks,
                 read_only: d.read_only,
+                pinned: d.pinned,
+                tab_color: d.tab_color,
             });
         }
         // Restore shown document.
         self.sci.send(SCI_SETDOCPOINTER, 0, self.docs[cur].sci_doc);
-        // Remove stale backup files.
-        if backups {
-            if let Ok(rd) = std::fs::read_dir(&dir) {
-                for e in rd.flatten() {
-                    if !keep_backups.contains(&e.path()) {
-                        let _ = std::fs::remove_file(e.path());
-                    }
-                }
-            }
-        }
         let active = files.len().saturating_sub(1).min(self.cur);
-        Session { files, active }
+        (files, active)
     }
 
     fn bookmarked_lines_of(&self, idx: usize) -> Vec<usize> {
@@ -1579,21 +1816,14 @@ impl App {
     pub fn quit_requested(&mut self) -> bool {
         let snapshot = self.settings.remember_session && self.settings.backup_unsaved;
         if !snapshot {
-            for i in 0..self.docs.len() {
-                if self.is_dirty(i) {
-                    self.switch_to(i);
-                    match dialogs::ask_save(self.mtm, &self.docs[i].full_name()) {
-                        Some(true) => {
-                            if !self.save_doc(i) {
-                                return false;
-                            }
-                        }
-                        Some(false) => {}
-                        None => return false,
-                    }
-                }
+            if !self.ask_save_dirty(false) {
+                return false;
+            }
+            if self.with_other_pane(|a| a.ask_save_dirty(true)) == Some(false) {
+                return false;
             }
         }
+        crate::plugins_host::shutdown(self);
         if self.settings.remember_session {
             let session = self.build_session(snapshot);
             let _ = session.save();
@@ -1604,12 +1834,39 @@ impl App {
         true
     }
 
+    /// Ask to save each dirty document of the active view; false if the
+    /// user cancelled. `skip_clones`: documents also open in the other view
+    /// were already asked about.
+    fn ask_save_dirty(&mut self, skip_clones: bool) -> bool {
+        for i in 0..self.docs.len() {
+            if self.is_dirty(i) && !(skip_clones && self.has_clone_in_other(i)) {
+                self.switch_to(i);
+                match dialogs::ask_save(self.mtm, &self.docs[i].full_name()) {
+                    Some(true) => {
+                        if !self.save_doc(i) {
+                            return false;
+                        }
+                    }
+                    Some(false) => {}
+                    None => return false,
+                }
+            }
+        }
+        true
+    }
+
     /// Detect files modified/deleted by other programs (Notepad++
     /// "File Status Auto-Detection").
     pub fn check_file_changes(&mut self) {
         if !self.settings.check_file_changes {
             return;
         }
+        self.check_file_changes_pane();
+        self.with_other_pane(|a| a.check_file_changes_pane());
+        self.refresh_chrome();
+    }
+
+    fn check_file_changes_pane(&mut self) {
         for i in 0..self.docs.len() {
             let Some(path) = self.docs[i].path.clone() else { continue };
             match std::fs::metadata(&path).and_then(|m| m.modified()) {
@@ -1669,6 +1926,12 @@ impl App {
             }
             menu.addItem(&menu::make_item(mtm, "Open All Recent Files", cmd::FILE_OPEN_ALL_RECENT, "", Default::default()));
             menu.addItem(&menu::make_item(mtm, "Empty Recent Files List", cmd::FILE_CLEAR_RECENT, "", Default::default()));
+        } else if std::ptr::eq(menu, &*self.menus.run) {
+            self.fill_run_menu(menu);
+        } else if std::ptr::eq(menu, &*self.menus.macros) {
+            self.fill_macro_menu(menu);
+        } else if std::ptr::eq(menu, &*self.menus.udl) {
+            self.fill_udl_menu(menu);
         } else if std::ptr::eq(menu, &*self.menus.window) {
             // Keep the first 3 standard items (Minimize, Zoom, separator).
             while menu.numberOfItems() > 3 {
@@ -1902,5 +2165,80 @@ pub fn apply_theme_to(s: &Sci, theme: &Theme, st: &Settings, lang: &str) {
     indic("Find Mark Style", INDIC_FOUND);
     for n in 1..=5 {
         indic(&format!("Mark Style {n}"), indic_mark_style(n));
+    }
+}
+
+/// ScintillaEditView::init: per-view Scintilla options (both editor views).
+fn init_editor_view(s: &Sci) {
+    s.send(SCI_SETCODEPAGE, SC_CP_UTF8 as usize, 0);
+    s.send(SCI_SETMODEVENTMASK, 0, 0);
+    s.send(SCI_SETMULTIPLESELECTION, 1, 0);
+    s.send(SCI_SETADDITIONALSELECTIONTYPING, 1, 0);
+    s.send(SCI_SETMULTIPASTE, SC_MULTIPASTE_EACH as usize, 0);
+    s.send(SCI_SETVIRTUALSPACEOPTIONS, SCVS_RECTANGULARSELECTION as usize, 0);
+    s.send(SCI_SETMOUSESELECTIONRECTANGULARSWITCH, 1, 0);
+    s.send(SCI_SETSCROLLWIDTHTRACKING, 1, 0);
+    s.send(SCI_SETSCROLLWIDTH, 1, 0);
+    s.send(SCI_SETENDATLASTLINE, 1, 0);
+    s.send(SCI_SETCARETWIDTH, 2, 0);
+    s.send(SCI_SETCARETLINEVISIBLEALWAYS, 1, 0);
+    s.send(SCI_SETWRAPVISUALFLAGS, SC_WRAPVISUALFLAG_END as usize, 0);
+    s.send(SCI_SETWRAPINDENTMODE, SC_WRAPINDENT_SAME as usize, 0);
+    s.send(SCI_SETAUTOMATICFOLD, (SC_AUTOMATICFOLD_SHOW | SC_AUTOMATICFOLD_CHANGE) as usize, 0);
+    s.send(SCI_SETFOLDFLAGS, SC_FOLDFLAG_LINEAFTER_CONTRACTED as usize, 0);
+    s.send(SCI_AUTOCSETIGNORECASE, 1, 0);
+    s.send(SCI_AUTOCSETMAXHEIGHT, 10, 0);
+    s.send(SCI_SETMARGINS, 4, 0);
+
+    // Margins
+    s.send(SCI_SETMARGINTYPEN, MARGIN_LINENUM, SC_MARGIN_NUMBER as isize);
+    s.send(SCI_SETMARGINTYPEN, MARGIN_BOOKMARK, SC_MARGIN_SYMBOL as isize);
+    s.send(SCI_SETMARGINMASKN, MARGIN_BOOKMARK, 1 << MARK_BOOKMARK);
+    s.send(SCI_SETMARGINSENSITIVEN, MARGIN_BOOKMARK, 1);
+    s.send(SCI_SETMARGINTYPEN, MARGIN_HISTORY, SC_MARGIN_SYMBOL as isize);
+    let hist_mask = (1 << SC_MARKNUM_HISTORY_REVERTED_TO_ORIGIN)
+        | (1 << SC_MARKNUM_HISTORY_SAVED)
+        | (1 << SC_MARKNUM_HISTORY_MODIFIED)
+        | (1 << SC_MARKNUM_HISTORY_REVERTED_TO_MODIFIED);
+    s.send(SCI_SETMARGINMASKN, MARGIN_HISTORY, hist_mask);
+    s.send(SCI_SETMARGINTYPEN, MARGIN_FOLD, SC_MARGIN_SYMBOL as isize);
+    s.send(SCI_SETMARGINMASKN, MARGIN_FOLD, SC_MASK_FOLDERS as isize);
+    s.send(SCI_SETMARGINSENSITIVEN, MARGIN_FOLD, 1);
+    s.send(SCI_SETMARGINSENSITIVEN, MARGIN_LINENUM, 0);
+
+    // Bookmark marker
+    s.send(SCI_MARKERDEFINE, MARK_BOOKMARK, SC_MARK_BOOKMARK as isize);
+    s.send(SCI_MARKERSETFORE, MARK_BOOKMARK, rgb_to_sci(0x1E5AA8));
+    s.send(SCI_MARKERSETBACK, MARK_BOOKMARK, rgb_to_sci(0x4A90E2));
+
+    // Folder markers: "box tree" style (Notepad++ default).
+    let fold_markers = [
+        (SC_MARKNUM_FOLDEROPEN, SC_MARK_BOXMINUS),
+        (SC_MARKNUM_FOLDER, SC_MARK_BOXPLUS),
+        (SC_MARKNUM_FOLDERSUB, SC_MARK_VLINE),
+        (SC_MARKNUM_FOLDERTAIL, SC_MARK_LCORNER),
+        (SC_MARKNUM_FOLDEREND, SC_MARK_BOXPLUSCONNECTED),
+        (SC_MARKNUM_FOLDEROPENMID, SC_MARK_BOXMINUSCONNECTED),
+        (SC_MARKNUM_FOLDERMIDTAIL, SC_MARK_TCORNER),
+    ];
+    for (m, sym) in fold_markers {
+        s.send(SCI_MARKERDEFINE, m as usize, sym as isize);
+    }
+    s.send(SCI_MARKERENABLEHIGHLIGHT, 1, 0);
+
+    // Indicators
+    for (ind, style) in [
+        (INDIC_FOUND, INDIC_ROUNDBOX),
+        (INDIC_SMART, INDIC_ROUNDBOX),
+        (indic_mark_style(1), INDIC_ROUNDBOX),
+        (indic_mark_style(2), INDIC_ROUNDBOX),
+        (indic_mark_style(3), INDIC_ROUNDBOX),
+        (indic_mark_style(4), INDIC_ROUNDBOX),
+        (indic_mark_style(5), INDIC_ROUNDBOX),
+    ] {
+        s.send(SCI_INDICSETSTYLE, ind, style as isize);
+        s.send(SCI_INDICSETALPHA, ind, 100);
+        s.send(SCI_INDICSETOUTLINEALPHA, ind, 150);
+        s.send(SCI_INDICSETUNDER, ind, 1);
     }
 }

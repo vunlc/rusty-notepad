@@ -983,3 +983,13 @@ mod tests {
         assert_eq!(e, vec!["target"]);
     }
 }
+
+impl App {
+    /// Find in Files with the directory preset (Folder as Workspace ▸ Find in Files).
+    pub fn show_find_in_files_dir(&mut self, dir: &Path) {
+        self.show_find(FindTab::Files);
+        if let Some(fp) = &self.find {
+            fp.dir.setStringValue(&NSString::from_str(&dir.to_string_lossy()));
+        }
+    }
+}

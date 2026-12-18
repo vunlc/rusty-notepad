@@ -47,6 +47,7 @@ pub struct SCNotification {
     pub character_source: i32,
 }
 
+#[derive(Clone)]
 pub struct Sci {
     pub view: Retained<NSView>,
     func: SciDirectFn,
@@ -119,6 +120,20 @@ impl Sci {
         let start = start.min(end);
         let bytes = unsafe { std::slice::from_raw_parts(p.add(start), end - start) };
         String::from_utf8_lossy(bytes).into_owned()
+    }
+
+    /// Raw bytes of a range (may contain NULs and invalid UTF-8).
+    pub fn text_bytes(&self, start: usize, end: usize) -> Vec<u8> {
+        let len = self.length();
+        let end = end.min(len);
+        if end <= start {
+            return Vec::new();
+        }
+        let p = self.call(SCI_GETCHARACTERPOINTER) as *const u8;
+        if p.is_null() {
+            return Vec::new();
+        }
+        unsafe { std::slice::from_raw_parts(p.add(start), end - start) }.to_vec()
     }
 
     /// Replace the whole document text (handles embedded NUL bytes).
@@ -198,6 +213,21 @@ impl Sci {
         let c = cstring(lexer);
         let p = unsafe { CreateLexer(c.as_ptr()) };
         self.send(SCI_SETILEXER, 0, p as isize);
+    }
+
+    /// SCI_SETREPRESENTATION for a raw (UTF-8) character key.
+    pub fn set_representation(&self, key: &[u8], rep: &str) {
+        let mut k = key.to_vec();
+        k.push(0);
+        let r = cstring(rep);
+        self.send(SCI_SETREPRESENTATION, k.as_ptr() as usize, r.as_ptr() as isize);
+    }
+
+    /// Message whose wParam is a NUL-terminated byte key.
+    pub fn send_bytes_key(&self, msg: i64, key: &[u8], l: isize) -> isize {
+        let mut k = key.to_vec();
+        k.push(0);
+        self.send(msg, k.as_ptr() as usize, l)
     }
 
     pub fn set_property(&self, key: &str, value: &str) {
