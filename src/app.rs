@@ -2001,8 +2001,6 @@ impl App {
             }
             menu.addItem(&menu::make_item(mtm, "Open All Recent Files", cmd::FILE_OPEN_ALL_RECENT, "", Default::default()));
             menu.addItem(&menu::make_item(mtm, "Empty Recent Files List", cmd::FILE_CLEAR_RECENT, "", Default::default()));
-        } else if std::ptr::eq(menu, &*self.menus.run) {
-            self.fill_run_menu(menu);
         } else if std::ptr::eq(menu, &*self.menus.macros) {
             self.fill_macro_menu(menu);
         } else if std::ptr::eq(menu, &*self.menus.udl) {

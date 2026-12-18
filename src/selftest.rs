@@ -278,8 +278,6 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     let second = app.sci.selection();
     t.check("incremental search", first == (0, 5) && second == (11, 16), || format!("{first:?} {second:?}"));
     app.hide_incremental_search();
-    let line = crate::tools::expand_vars("echo $(CURRENT_WORD)", &|n| (n == "CURRENT_WORD").then(|| "it's".to_string()));
-    t.check("run variables are shell-quoted", line == "echo 'it'\\''s'", || line.clone());
 
     // Function List
     set_doc_text(app, "def foo():\n    pass\n\nclass Bar:\n    def baz(self):\n        pass\n");

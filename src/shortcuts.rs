@@ -237,12 +237,11 @@ pub(crate) fn apply_to_menu(menu: &NSMenu, overrides: &BTreeMap<isize, String>) 
 }
 
 /// Families rebuilt from other settings (recent files, open documents,
-/// saved macros / run commands, UDLs): not listed under "Main menu".
+/// saved macros, UDLs): not listed under "Main menu".
 fn is_dynamic_family(tag: isize) -> bool {
     (RECENT_BASE..RECENT_BASE + 1000).contains(&tag)
         || (TAB_BASE..TAB_BASE + 1000).contains(&tag)
         || (MACRO_SAVED_BASE..MACRO_SAVED_BASE + 100).contains(&tag)
-        || (RUN_SAVED_BASE..RUN_SAVED_BASE + 100).contains(&tag)
         || (LANG_UDL_BASE..LANG_UDL_BASE + 1000).contains(&tag)
 }
 
@@ -250,17 +249,15 @@ fn is_dynamic_family(tag: isize) -> bool {
 // Shortcut Mapper dialog
 // ---------------------------------------------------------------------------
 
-const CATEGORIES: [&str; 3] = ["Main menu", "Macros", "Run commands"];
+const CATEGORIES: [&str; 2] = ["Main menu", "Macros"];
 const CAT_MAIN: usize = 0;
 const CAT_MACRO: usize = 1;
-const CAT_RUN: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
     /// Main menu item: key of `settings.shortcuts`.
     Cmd(isize),
     Macro(usize),
-    Run(usize),
     /// Not editable (e.g. Quit, Hide); only used for conflict detection.
     Fixed,
 }
@@ -415,10 +412,6 @@ impl App {
             let c = parse_shortcut(&m.shortcut);
             list.push(Entry { cat: CAT_MACRO, target: Target::Macro(i), path: m.name.clone(), default: None, current: c });
         }
-        for (i, r) in self.settings.run_commands.iter().enumerate() {
-            let c = parse_shortcut(&r.shortcut);
-            list.push(Entry { cat: CAT_RUN, target: Target::Run(i), path: r.name.clone(), default: None, current: c });
-        }
         let entries = Rc::new(RefCell::new(list));
         let mut cat = CAT_MAIN;
         let mut filter = String::new();
@@ -549,17 +542,10 @@ impl App {
                     m.shortcut = text;
                 }
             }
-            Target::Run(n) => {
-                if let Some(r) = self.settings.run_commands.get_mut(n) {
-                    r.shortcut = text;
-                }
-            }
             Target::Fixed => return,
         }
         entries.borrow_mut()[i].current = combo;
         let _ = self.settings.save();
-        let run = self.menus.run.clone();
-        self.fill_run_menu(&run);
         let mac = self.menus.macros.clone();
         self.fill_macro_menu(&mac);
         self.apply_shortcuts();
@@ -617,8 +603,8 @@ mod tests {
         let entries = vec![
             Entry { cat: CAT_MAIN, target: Target::Cmd(1), path: "File ▸ Save".into(), default: None, current: Some(("s".into(), CMD)) },
             Entry { cat: CAT_MACRO, target: Target::Macro(0), path: "m".into(), default: None, current: None },
-            Entry { cat: CAT_RUN, target: Target::Run(0), path: "Run it".into(), default: None, current: Some(("s".into(), CMD)) },
+            Entry { cat: CAT_MACRO, target: Target::Macro(1), path: "Macro it".into(), default: None, current: Some(("s".into(), CMD)) },
         ];
-        assert_eq!(conflict_lines(&entries, 0, &("s".into(), CMD)), vec!["Run commands  |  Run it  ( Cmd+S )".to_string()]);
+        assert_eq!(conflict_lines(&entries, 0, &("s".into(), CMD)), vec!["Macros  |  Macro it  ( Cmd+S )".to_string()]);
     }
 }

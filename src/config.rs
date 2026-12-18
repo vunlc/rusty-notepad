@@ -70,9 +70,6 @@ pub struct Settings {
     // --- Shortcut Mapper overrides: command id → key spec ("cmd+shift+K",
     // "" = no shortcut)
     pub shortcuts: std::collections::BTreeMap<isize, String>,
-    // --- Run menu
-    pub run_commands: Vec<RunCommand>,
-    pub run_last: String,
     // --- Saved macros (Macro ▸ Save Current Recorded Macro)
     pub macros: Vec<SavedMacro>,
     pub search_engine: String,
@@ -92,14 +89,6 @@ pub struct Settings {
     pub style_overrides: std::collections::BTreeMap<String, crate::style_config::StyleOverrides>,
     // --- Misc
     pub multi_instance: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-#[serde(default)]
-pub struct RunCommand {
-    pub name: String,
-    pub command: String,
-    pub shortcut: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -163,8 +152,6 @@ impl Default for Settings {
             ac_close_tag: false,
             ui_language: "english".into(),
             shortcuts: Default::default(),
-            run_commands: default_run_commands(),
-            run_last: String::new(),
             macros: Vec::new(),
             search_engine: "https://www.google.com/search?q=$(CURRENT_WORD)".into(),
             print_line_numbers: true,
@@ -177,18 +164,6 @@ impl Default for Settings {
             multi_instance: false,
         }
     }
-}
-
-/// Notepad++'s default Run menu entries (shortcuts.xml UserDefinedCommands),
-/// adapted to macOS.
-pub fn default_run_commands() -> Vec<RunCommand> {
-    let c = |name: &str, command: &str| RunCommand { name: name.into(), command: command.into(), shortcut: String::new() };
-    vec![
-        c("Get PHP help", "open \"https://www.php.net/$(CURRENT_WORD)\""),
-        c("Wikipedia Search", "open \"https://en.wikipedia.org/wiki/Special:Search?search=$(CURRENT_WORD)\""),
-        c("Open file in another instance", "\"$(NPP_FULL_FILE_PATH)\" -multiInst -nosession \"$(FULL_CURRENT_PATH)\""),
-        c("Open in Terminal", "open -a Terminal \"$(CURRENT_DIRECTORY)\""),
-    ]
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -444,13 +444,6 @@ impl App {
             MACRO_SAVE => self.save_macro(),
             MACRO_DELETE => self.delete_macro(),
             _ if (MACRO_SAVED_BASE..MACRO_SAVED_BASE + 100).contains(&id) => self.play_saved_macro((id - MACRO_SAVED_BASE) as usize),
-            RUN_RUN => self.run_dialog(),
-            RUN_MANAGE => self.manage_run_commands(),
-            _ if (RUN_SAVED_BASE..RUN_SAVED_BASE + 100).contains(&id) => {
-                if let Some(c) = self.settings.run_commands.get((id - RUN_SAVED_BASE) as usize).cloned() {
-                    self.run_user_command(&c.command);
-                }
-            }
             _ if (LANG_UDL_BASE..LANG_UDL_BASE + 1000).contains(&id) => self.set_udl_by_index((id - LANG_UDL_BASE) as usize),
             LANG_UDL_FOLDER => {
                 let d = crate::config::config_dir().join("userDefineLangs");
@@ -480,10 +473,8 @@ impl App {
         }
     }
 
-    /// The menus whose items come from settings (Run, Macro, UDL).
+    /// The menus whose items come from settings (Macro, UDL).
     pub(crate) fn build_dynamic_main_menus(&mut self) {
-        let run = self.menus.run.clone();
-        self.fill_run_menu(&run);
         let mac = self.menus.macros.clone();
         self.fill_macro_menu(&mac);
         let udl = self.menus.udl.clone();
@@ -496,21 +487,6 @@ impl App {
     pub(crate) fn apply_ui_language(&mut self) {
         let tr = crate::localization::load(&self.settings.ui_language);
         crate::localization::apply_to_menu(&self.menus.bar, tr.as_ref());
-    }
-
-    pub(crate) fn fill_run_menu(&self, menu: &objc2_app_kit::NSMenu) {
-        let mtm = self.mtm;
-        menu.removeAllItems();
-        menu.addItem(&crate::menu::make_item(mtm, "Run…", RUN_RUN, "\u{F708}", Default::default()));
-        menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm));
-        for (i, c) in self.settings.run_commands.iter().enumerate() {
-            let (k, m) = crate::shortcuts::parse_shortcut(&c.shortcut).unwrap_or_default();
-            menu.addItem(&crate::menu::make_item(mtm, &c.name, RUN_SAVED_BASE + i as isize, &k, crate::menu::Mods(m)));
-        }
-        if !self.settings.run_commands.is_empty() {
-            menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm));
-        }
-        menu.addItem(&crate::menu::make_item(mtm, "Modify Shortcut/Delete Command…", RUN_MANAGE, "", Default::default()));
     }
 
     pub(crate) fn fill_macro_menu(&self, menu: &objc2_app_kit::NSMenu) {

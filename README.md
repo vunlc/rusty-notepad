@@ -28,12 +28,11 @@ Notepad++ is built on the Scintilla editing component and is Windows-only. This 
 | Docking panels | Function List (Notepad++'s `functionList/*.xml` parsers, class tree, sort, search), Document Map, Document List, Folder as Workspace, Project panels 1–3 (`.workspace` files), Clipboard History, Character Panel (ASCII codes, HTML entities) |
 | Auto-completion | Function and word completion from Notepad++'s `autoCompletion/*.xml` API files, function call tips with overloads, path completion, auto-close of HTML/XML tags, settings in Preferences |
 | User Defined Languages | Notepad++'s UDL format (`userDefineLangs/*.xml`, the bundled samples included), the User Defined Language dialog, import/export, detection by extension |
-| Plugins | Native `.dylib` plugins using Notepad++'s plugin interface (`setInfo`, `getFuncsArray`, `beNotified`, `messageProc`, `NPPM_*` messages, `NPPN_*` notifications, Scintilla handles). See [plugins/README.md](plugins/README.md) and the sample in `plugins/sample` |
 | Search extras | Incremental search bar, volatile find next/previous, change-history navigation, Find characters in range, Style one token, jump to styled tokens, copy styled text, paste to bookmarked lines |
 | Editing extras | Multi-select all/next (with case/whole-word variants), undo/skip a selection, Begin/End Select (also in column mode), Paste HTML/RTF, copy/cut/paste binary content, redact selection, sort by locale and length, read-only for all documents, the file system's locked attribute |
 | View extras | Post-It and Distraction Free modes, hide lines, non-printing and Unicode control characters, wrap symbol, right-to-left text, Monitoring (`tail -f`), view in browser, open in a new instance, pinned and coloured tabs, go to tab 1–9 |
-| Run / Tools | Run dialog with Notepad++'s variables (`$(FULL_CURRENT_PATH)`, `$(CURRENT_WORD)`, …; every value is shell-quoted), saved commands with shortcuts, MD5 / SHA-1 / SHA-256 / SHA-512 of text, files or the selection |
-| Settings | Preferences, Style Configurator, Shortcut Mapper, editable right-click menu (`contextMenu.xml`), import of plugins, themes and UDLs, menus in any of Notepad++'s ~90 languages (`nativeLang`) |
+| Tools | MD5 / SHA-1 / SHA-256 / SHA-512 of text, files or the selection |
+| Settings | Preferences, Style Configurator, Shortcut Mapper, editable right-click menu (`contextMenu.xml`), import of themes and UDLs, menus in any of Notepad++'s ~90 languages (`nativeLang`) |
 | Printing | Print and Print Now (the selection if there is one), with syntax colours, Scintilla's colour modes, line numbers and a header/footer with Notepad++'s variables (**Settings ▸ Print Settings…**) |
 | Other | Detects files changed or deleted by other programs (asks to reload), Window ▸ Windows… and Sort By, command-line options (`--help` lists them), dark theme switches the window to dark appearance |
 
@@ -109,19 +108,17 @@ macOS conventions replace Notepad++'s Ctrl-based shortcuts where the two conflic
 | `ScintillaComponent/AutoCompletion.cpp`, `FunctionCallTip.cpp` | `autocomplete.rs`, `completion.rs` |
 | `ScintillaComponent/UserDefineDialog.cpp`, `Parameters.cpp` (UDL) | `udl.rs`, `udl_ui.rs` |
 | `localization.cpp` | `localization.rs` |
-| `PluginsManager.cpp`, `PluginInterface.h`, `Notepad_plus_msgs.h` | `plugins.rs`, `plugins_host.rs`, `plugins/include/RustyNotepadPlugin.h` |
 | `ScintillaComponent/Printer.cpp` | `printing.rs` |
 | `WinControls/ColourPicker/WordStyleDlg.cpp` | `style_config.rs` |
 | `WinControls/Grid/ShortcutMapper.cpp`, `ContextMenu.cpp` | `shortcuts.rs`, `context_menu.rs` |
-| `FindIncrementDlg`, `RunDlg`, `RunMacroDlg`, `WindowsDlg`, `CmdLineParams` | `incsearch.rs`, `tools.rs`, `cmdline.rs` |
+| `FindIncrementDlg`, `RunMacroDlg`, `WindowsDlg`, `CmdLineParams` | `incsearch.rs`, `tools.rs`, `cmdline.rs` |
 | Remaining Edit/Search/View/Tools commands (`NppCommands.cpp`) | `extras.rs` |
 
 `src/scintilla_consts.rs` and `src/lang_table.rs` are generated from `Scintilla.h`/`SciLexer.h` and from Notepad++'s `_langNameInfoArray`.
 
 ## Differences from Notepad++
 
-- **Plugins** are macOS `.dylib` files built against `plugins/include/RustyNotepadPlugin.h`, which keeps Notepad++'s entry points and message numbers. Existing Windows plugin DLLs can't be loaded, and **Plugins Admin** (the online plugin list of Windows DLLs) has no counterpart; **Settings ▸ Import ▸ Import Plugin(s)** and **Plugins ▸ Open Plugins Folder** install plugins by hand.
-- Plugin notifications are delivered right after the event, not during it, so `NPPN_FILEBEFORESAVE` arrives once the save has completed.
+- **Plugins, Plugins Admin and the Run menu are not included.** Notepad++ plugins are Windows DLLs that can't load on macOS.
 - Windows-only features have no equivalent: the system tray, Windows Explorer/cmd integration (replaced by Finder and Terminal), shell extensions, the updater and the DOS OEM code pages other than 866 (not available in `encoding_rs`).
 - Shortcuts follow macOS conventions (see above) and can be changed in the Shortcut Mapper.
 

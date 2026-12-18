@@ -297,8 +297,6 @@ pub const HELP_DEBUG_INFO: isize = 806;
 /// 1 from files, 2 selection to clipboard)
 pub const TOOL_HASH_BASE: isize = 1300;
 
-pub const RUN_RUN: isize = 1400;
-pub const RUN_MANAGE: isize = 1401;
 
 /// Window ▸ Sort By: +0 name A-Z, +1 name Z-A, +2 path A-Z, +3 path Z-A,
 /// +4 type A-Z, +5 type Z-A, +6 length asc, +7 length desc, +8 mtime asc,
@@ -351,8 +349,6 @@ pub const INCSEARCH_BASE: isize = 16200;
 
 /// Macro ▸ saved macros
 pub const MACRO_SAVED_BASE: isize = 17000;
-/// Run ▸ saved commands
-pub const RUN_SAVED_BASE: isize = 17100;
 /// Language ▸ User Defined Language ▸ (index)
 pub const LANG_UDL_BASE: isize = 18000;
 pub const LANG_UDL_FOLDER: isize = 17999;

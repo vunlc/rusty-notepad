@@ -349,8 +349,6 @@ pub static CMD_TO_NPP: &[(isize, u32)] = &[
     (TOOL_HASH_BASE + 9, 48510),
     (TOOL_HASH_BASE + 10, 48511),
     (TOOL_HASH_BASE + 11, 48512),
-    (RUN_RUN, 49000),
-    (RUN_MANAGE, 48017),
 ];
 
 /// Commands with a Notepad++ equivalent whose Notepad++ label names a
@@ -409,7 +407,6 @@ pub static TOP_MENUS: &[(&str, &str)] = &[
     ("Settings", "settings"),
     ("Tools", "tools"),
     ("Macro", "macro"),
-    ("Run", "run"),
     ("Window", "Window"),
 ];
 

@@ -124,7 +124,6 @@ pub struct Menus {
     pub bar: Retained<NSMenu>,
     pub recent: Retained<NSMenu>,
     pub window: Retained<NSMenu>,
-    pub run: Retained<NSMenu>,
     pub macros: Retained<NSMenu>,
     pub udl: Retained<NSMenu>,
 }
@@ -629,12 +628,6 @@ pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate)
     macro_m.menu.setDelegate(Some(ProtocolObject::from_ref(delegate)));
     bar.sub("Macro", &macro_m);
 
-    // --- Run -------------------------------------------------------------
-    let run = MenuBuilder::new(mtm, "Run");
-    run.menu.setDelegate(Some(ProtocolObject::from_ref(delegate)));
-    bar.sub("Run", &run);
-
-
     // --- Window ----------------------------------------------------------
     let window = MenuBuilder::new(mtm, "Window");
     window.menu.setDelegate(Some(ProtocolObject::from_ref(delegate)));
@@ -687,7 +680,6 @@ pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate)
         bar: bar.menu.clone(),
         recent: recent.menu.clone(),
         window: window.menu.clone(),
-        run: run.menu.clone(),
         macros: macro_m.menu.clone(),
         udl: udl.menu.clone(),
     }
