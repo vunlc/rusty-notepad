@@ -18,6 +18,7 @@ mod encoding;
 mod extras;
 mod find;
 mod incsearch;
+mod functionlist;
 mod lang_table;
 mod langs;
 mod localization;

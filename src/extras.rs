@@ -992,7 +992,18 @@ impl App {
     }
 
     /// Function List entries (name, class, position) for the current document.
+    /// `None` when no parser exists for the document's language.
     pub(crate) fn function_entries(&mut self) -> Option<Vec<(String, Option<String>, usize)>> {
-        None
+        thread_local! {
+            static PARSERS: crate::functionlist::FunctionParsers = crate::functionlist::FunctionParsers::load();
+        }
+        let d = self.current_doc();
+        let (udl, lang) = (d.udl.clone(), d.lang.clone());
+        let text = self.sci.text();
+        let entries = PARSERS.with(|p| match &udl {
+            Some(u) => p.parse_udl(u, &text),
+            None => p.parse(&lang, &text),
+        })?;
+        Some(entries.into_iter().map(|e| (e.name, e.class_name, e.pos)).collect())
     }
 }
