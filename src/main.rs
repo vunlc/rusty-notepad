@@ -12,6 +12,7 @@ mod dialogs;
 mod embedded;
 mod encoding;
 mod find;
+mod functionlist;
 mod lang_table;
 mod langs;
 mod menu;
