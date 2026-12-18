@@ -503,7 +503,11 @@ impl App {
             SETTINGS_PREFERENCES => {
                 let mut st = self.settings.clone();
                 if dialogs::preferences(mtm, &mut st) {
+                    let lang_changed = st.ui_language != self.settings.ui_language;
                     self.settings = st;
+                    if lang_changed {
+                        self.apply_ui_language();
+                    }
                     let _ = self.settings.save();
                     self.apply_view_settings();
                     for i in 0..self.docs.len() {
@@ -589,6 +593,7 @@ impl App {
     pub fn set_language(&mut self, name: &str) {
         self.docs[self.cur].lang = name.to_string();
         self.apply_language();
+        self.plugin_notify(crate::plugins::nppm::NPPN_LANGCHANGED);
     }
 
     // ---------------------------------------------------------------

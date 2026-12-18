@@ -221,6 +221,9 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
     let no_plugin = crate::cmdline::CmdLine::from_env().no_plugin;
     let plugin_errors = if no_plugin { Vec::new() } else { crate::plugins_host::init(&app.sci, &app.other.sci, None) };
     app.build_dynamic_main_menus();
+    if app.settings.ui_language != "english" {
+        app.apply_ui_language();
+    }
     app.startup();
     app.restore_panels();
     APP.with(|cell| *cell.borrow_mut() = Some(app));
@@ -842,6 +845,7 @@ impl App {
         self.sci.send(SCI_SETXOFFSET, st.x_offset.max(0) as usize, 0);
         self.sci.send(SCI_SETFIRSTVISIBLELINE, st.first_line, 0);
         self.reset_scroll_tracking();
+        self.plugin_notify(crate::plugins::nppm::NPPN_BUFFERACTIVATED);
         self.refresh_chrome();
         self.on_update_ui(true);
         self.panels_doc_changed();
@@ -902,6 +906,17 @@ impl App {
 
     /// Open `path` in the active view (no check of the other view).
     pub(crate) fn open_file_here(&mut self, path: &Path) -> Result<usize, String> {
+        let before = self.docs.len();
+        let r = self.open_file_here_inner(path);
+        if let Ok(i) = r {
+            if self.docs.len() > before {
+                crate::plugins_host::notify(crate::plugins::nppm::NPPN_FILEOPENED, self.docs[i].sci_doc as usize);
+            }
+        }
+        r
+    }
+
+    fn open_file_here_inner(&mut self, path: &Path) -> Result<usize, String> {
         if let Some(i) = self.find_doc_by_path(path) {
             self.switch_to(i);
             return Ok(i);
@@ -1006,6 +1021,7 @@ impl App {
 
     /// Write current text of document `idx` to `path`.
     pub(crate) fn write_doc(&mut self, idx: usize, path: &Path) -> Result<(), String> {
+        crate::plugins_host::notify(crate::plugins::nppm::NPPN_FILEBEFORESAVE, self.docs[idx].sci_doc as usize);
         let prev = self.cur;
         if idx != self.cur {
             self.switch_to(idx);
@@ -1060,6 +1076,7 @@ impl App {
     }
 
     fn mark_saved(&mut self, idx: usize, path: &Path) {
+        crate::plugins_host::notify(crate::plugins::nppm::NPPN_FILESAVED, self.docs[idx].sci_doc as usize);
         let prev = self.cur;
         if idx != self.cur {
             self.switch_to(idx);
@@ -1136,6 +1153,9 @@ impl App {
         if idx >= self.docs.len() {
             return;
         }
+        let bid = self.docs[idx].sci_doc as usize;
+        crate::plugins_host::notify(crate::plugins::nppm::NPPN_FILEBEFORECLOSE, bid);
+        crate::plugins_host::notify(crate::plugins::nppm::NPPN_FILECLOSED, bid);
         if self.docs.len() == 1 && !self.other.docs.is_empty() {
             // The view becomes empty: the other view takes over.
             let d = self.docs.remove(0);
@@ -1376,7 +1396,9 @@ impl App {
                 if n.margin as usize == MARGIN_FOLD {
                     self.sci.send(SCI_TOGGLEFOLD, line, 0);
                 } else if n.margin as usize == MARGIN_BOOKMARK || n.margin as usize == MARGIN_LINENUM {
-                    self.toggle_bookmark(line);
+                    if !self.show_hidden_after(line) {
+                        self.toggle_bookmark(line);
+                    }
                 }
             }
             SCN_ZOOM => {
@@ -2006,6 +2028,7 @@ impl App {
                 menu.addItem(&item);
             }
         }
+        crate::localization::refresh_menu(menu);
     }
 
     pub fn validate_menu_item(&mut self, item: &NSMenuItem) -> bool {
@@ -2052,8 +2075,45 @@ impl App {
             FILE_RESTORE_CLOSED => return !self.closed.is_empty(),
             _ if (LANG_BASE..LANG_BASE + 1000).contains(&tag) => {
                 let langs = langs::menu_langs();
-                check(langs.get((tag - LANG_BASE) as usize).map(|l| l.name == d.lang).unwrap_or(false));
+                check(d.udl.is_none() && langs.get((tag - LANG_BASE) as usize).map(|l| l.name == d.lang).unwrap_or(false));
             }
+            VIEW_SHOW_NPC => check(st.show_npc),
+            VIEW_SHOW_CC => check(st.show_cc_unicode_eol),
+            VIEW_WRAP_SYMBOL => check(st.show_wrap_symbol),
+            VIEW_ZOOM_SYNC => check(st.zoom_sync),
+            VIEW_SYNC_V => check(self.sync_v),
+            VIEW_SYNC_H => check(self.sync_h),
+            VIEW_POSTIT => check(self.postit.is_some()),
+            VIEW_DISTRACTION_FREE => check(self.distraction_free),
+            VIEW_MONITOR => {
+                check(d.monitoring);
+                return d.path.is_some();
+            }
+            VIEW_TAB_PIN => check(d.pinned),
+            _ if (VIEW_TAB_COLOR_BASE..=VIEW_TAB_COLOR_BASE + 5).contains(&tag) => check(d.tab_color.unwrap_or(0) as isize == tag - VIEW_TAB_COLOR_BASE),
+            VIEW_RTL => check(self.sci.call(SCI_GETBIDIRECTIONAL) == SC_BIDIRECTIONAL_R2L as isize),
+            VIEW_LTR => check(self.sci.call(SCI_GETBIDIRECTIONAL) != SC_BIDIRECTIONAL_R2L as isize),
+            _ if (VIEW_PANEL_BASE..VIEW_PANEL_BASE + 9).contains(&tag) => {
+                check(self.panel_open(crate::panels::PANEL_IDS[(tag - VIEW_PANEL_BASE) as usize]));
+            }
+            EDIT_CHAR_PANEL => check(self.panel_open(crate::panels::CHARPANEL)),
+            EDIT_CLIPBOARD_HISTORY => check(self.panel_open(crate::panels::CLIPBOARD)),
+            SEARCH_INCREMENTAL => check(self.incsearch_visible()),
+            EDIT_SYSTEM_READONLY => {
+                let ro = d.path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.permissions().readonly()).unwrap_or(false);
+                check(ro);
+                return d.path.is_some();
+            }
+            VIEW_FOCUS_OTHER => return self.is_split(),
+            WINDOW_RECENT => return self.mru.len() > 1,
+            MACRO_SAVE => {
+                return MACRO.with(|m| {
+                    let m = m.borrow();
+                    !m.recording && !m.steps.is_empty()
+                })
+            }
+            FILE_OPEN_DEFAULT_VIEWER | FILE_CONTAINING_FOLDER_AS_WS | VIEW_MOVE_NEW_INSTANCE | VIEW_OPEN_NEW_INSTANCE => return d.path.is_some(),
+            _ if (VIEW_IN_BROWSER_BASE..VIEW_IN_BROWSER_BASE + 4).contains(&tag) => return d.path.is_some(),
             _ if (THEME_BASE..THEME_BASE + 1000).contains(&tag) => {
                 let name = if tag == THEME_BASE { "Default" } else { crate::styles::theme_names().get((tag - THEME_BASE - 1) as usize).copied().unwrap_or("") };
                 check(name == self.settings.theme);
@@ -2253,7 +2313,7 @@ fn init_editor_view(s: &Sci) {
     // Margins
     s.send(SCI_SETMARGINTYPEN, MARGIN_LINENUM, SC_MARGIN_NUMBER as isize);
     s.send(SCI_SETMARGINTYPEN, MARGIN_BOOKMARK, SC_MARGIN_SYMBOL as isize);
-    s.send(SCI_SETMARGINMASKN, MARGIN_BOOKMARK, 1 << MARK_BOOKMARK);
+    s.send(SCI_SETMARGINMASKN, MARGIN_BOOKMARK, (1 << MARK_BOOKMARK) | (1 << crate::extras::MARK_HIDDEN));
     s.send(SCI_SETMARGINSENSITIVEN, MARGIN_BOOKMARK, 1);
     s.send(SCI_SETMARGINTYPEN, MARGIN_HISTORY, SC_MARGIN_SYMBOL as isize);
     let hist_mask = (1 << SC_MARKNUM_HISTORY_REVERTED_TO_ORIGIN)
@@ -2268,6 +2328,10 @@ fn init_editor_view(s: &Sci) {
 
     // Bookmark marker
     s.send(SCI_MARKERDEFINE, MARK_BOOKMARK, SC_MARK_BOOKMARK as isize);
+    // View ▸ Hide Lines: an arrow under which lines are hidden; click shows them.
+    s.send(SCI_MARKERDEFINE, crate::extras::MARK_HIDDEN, SC_MARK_ARROWDOWN as isize);
+    s.send(SCI_MARKERSETFORE, crate::extras::MARK_HIDDEN, rgb_to_sci(0x000000));
+    s.send(SCI_MARKERSETBACK, crate::extras::MARK_HIDDEN, rgb_to_sci(0x6A9FD6));
     s.send(SCI_MARKERSETFORE, MARK_BOOKMARK, rgb_to_sci(0x1E5AA8));
     s.send(SCI_MARKERSETBACK, MARK_BOOKMARK, rgb_to_sci(0x4A90E2));
 

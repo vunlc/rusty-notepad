@@ -524,6 +524,14 @@ impl App {
         let udl = self.menus.udl.clone();
         self.fill_udl_menu(&udl);
         self.apply_shortcuts();
+        crate::localization::refresh_menu(&self.menus.bar);
+    }
+
+    /// Settings ▸ Preferences ▸ Localization (nativeLang files).
+    pub(crate) fn apply_ui_language(&mut self) {
+        let tr = crate::localization::load(&self.settings.ui_language);
+        crate::localization::apply_to_menu(&self.menus.bar, tr.as_ref());
+        crate::plugins_host::notify(crate::plugins::nppm::NPPN_NATIVELANGCHANGED, 0);
     }
 
     pub(crate) fn fill_run_menu(&self, menu: &objc2_app_kit::NSMenu) {

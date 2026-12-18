@@ -213,7 +213,7 @@ pub fn preferences(mtm: MainThreadMarker, st: &mut Settings) -> bool {
     a.addButtonWithTitle(&s("OK"));
     a.addButtonWithTitle(&s("Cancel"));
     let w = 460.0;
-    let h = 400.0;
+    let h = 560.0;
     let v = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, w, h));
     let mut y = h - 26.0;
     let row = |y: &mut f64| {
@@ -262,6 +262,32 @@ pub fn preferences(mtm: MainThreadMarker, st: &mut Settings) -> bool {
     let datefmt = text_field(mtm, &st.date_time_format, rect(145.0, r, 200.0, 24.0));
     v.addSubview(&datefmt);
 
+    let r = row(&mut y);
+    v.addSubview(&label(mtm, "Localization:", rect(0.0, r + 2.0, 140.0, 20.0)));
+    let langs = crate::localization::available();
+    let ui_lang = NSPopUpButton::new(mtm);
+    ui_lang.setFrame(rect(145.0, r - 1.0, 220.0, 26.0));
+    for (_, name) in &langs {
+        ui_lang.addItemWithTitle(&s(name));
+    }
+    if let Some(i) = langs.iter().position(|(stem, _)| *stem == st.ui_language) {
+        ui_lang.selectItemAtIndex(i as isize);
+    }
+    v.addSubview(&ui_lang);
+
+    let r = row(&mut y);
+    v.addSubview(&label(mtm, "Auto-completion:", rect(0.0, r + 2.0, 140.0, 20.0)));
+    let ac = NSPopUpButton::new(mtm);
+    ac.setFrame(rect(145.0, r - 1.0, 200.0, 26.0));
+    for t in ["Off", "Function completion", "Word completion", "Function and word completion"] {
+        ac.addItemWithTitle(&s(t));
+    }
+    ac.selectItemAtIndex(st.ac_mode.min(3) as isize);
+    v.addSubview(&ac);
+    v.addSubview(&label(mtm, "from char", rect(350.0, r + 2.0, 62.0, 20.0)));
+    let ac_from = text_field(mtm, &st.ac_from_char.to_string(), rect(412.0, r, 40.0, 24.0));
+    v.addSubview(&ac_from);
+
     y -= 6.0;
     let checks: Vec<(&str, bool)> = vec![
         ("Auto-indent", st.auto_indent),
@@ -271,6 +297,9 @@ pub fn preferences(mtm: MainThreadMarker, st: &mut Settings) -> bool {
         ("Remember current session for next launch", st.remember_session),
         ("Enable session snapshot and periodic backup (no prompt for unsaved files on quit)", st.backup_unsaved),
         ("Detect files changed by other programs", st.check_file_changes),
+        ("Auto-completion: ignore numbers", st.ac_ignore_numbers),
+        ("Function parameters hint on input", st.ac_param_hint),
+        ("Auto-insert closing HTML/XML tag", st.ac_close_tag),
     ];
     let mut boxes = Vec::new();
     for (t, on) in checks {
@@ -316,6 +345,16 @@ pub fn preferences(mtm: MainThreadMarker, st: &mut Settings) -> bool {
     st.remember_session = on(&boxes[4]);
     st.backup_unsaved = on(&boxes[5]);
     st.check_file_changes = on(&boxes[6]);
+    st.ac_ignore_numbers = on(&boxes[7]);
+    st.ac_param_hint = on(&boxes[8]);
+    st.ac_close_tag = on(&boxes[9]);
+    st.ac_mode = ac.indexOfSelectedItem().clamp(0, 3) as _;
+    if let Some(v) = num(&ac_from).filter(|v| (1..=9).contains(v)) {
+        st.ac_from_char = v as _;
+    }
+    if let Some((stem, _)) = langs.get(ui_lang.indexOfSelectedItem().max(0) as usize) {
+        st.ui_language = stem.clone();
+    }
     true
 }
 
