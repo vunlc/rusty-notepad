@@ -1468,6 +1468,11 @@ mod tests {
         assert!(load_yaml(&format!("a: &a {}\nb: [*a]\n", half("1"))).is_ok());
         assert!(crate::markdown::is_network_path(Path::new("/NET/host/x")));
         assert!(crate::markdown::is_network_path(Path::new("/system/volumes/data/Network/x")));
+        // Spellings the name check can't see are caught by the file system
+        // type (/net is an autofs mount); ordinary paths still resolve.
+        assert_eq!(crate::markdown::safe_local_path(Path::new("/System/Volumes/Data/ne\u{0074}/somehost/x")), None);
+        assert_eq!(crate::markdown::safe_local_path(Path::new("/\u{017f}ystem/Volumes/Data/net/somehost/x")), None);
+        assert!(crate::markdown::safe_local_path(&std::env::temp_dir()).is_some());
         // Paths with .. can't reach network mounts.
         assert_eq!(crate::markdown::safe_local_path(Path::new("/tmp/../net/somehost/x.json")), None);
     }

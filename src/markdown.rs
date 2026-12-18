@@ -204,6 +204,45 @@ pub fn normalize(p: &Path) -> PathBuf {
     out
 }
 
+#[repr(C)]
+struct StatFs {
+    f_bsize: u32,
+    f_iosize: i32,
+    f_blocks: u64,
+    f_bfree: u64,
+    f_bavail: u64,
+    f_files: u64,
+    f_ffree: u64,
+    f_fsid: [i32; 2],
+    f_owner: u32,
+    f_type: u32,
+    f_flags: u32,
+    f_fssubtype: u32,
+    f_fstypename: [u8; 16],
+    f_mntonname: [u8; 1024],
+    f_mntfromname: [u8; 1024],
+    f_flags_ext: u32,
+    f_reserved: [u32; 7],
+}
+
+unsafe extern "C" {
+    #[cfg_attr(target_arch = "x86_64", link_name = "statfs$INODE64")]
+    fn statfs(path: *const std::ffi::c_char, buf: *mut StatFs) -> std::ffi::c_int;
+}
+
+/// Is `dir` on an autofs file system (/net, /home, …)? Unknown counts as yes.
+fn is_automount_dir(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return true };
+    let mut buf = std::mem::MaybeUninit::<StatFs>::zeroed();
+    if unsafe { statfs(c.as_ptr(), buf.as_mut_ptr()) } != 0 {
+        return true;
+    }
+    let fs = unsafe { buf.assume_init_ref() };
+    let name = fs.f_fstypename.split(|b| *b == 0).next().unwrap_or(&[]);
+    name.eq_ignore_ascii_case(b"autofs")
+}
+
 /// The canonical form of a local file path that is safe to touch, or None.
 /// The path is first normalized and checked without any file system call
 /// (so `/tmp/../net/host` is caught before macOS would mount it), then
@@ -229,7 +268,10 @@ pub fn safe_local_path(p: &Path) -> Option<PathBuf> {
             continue;
         }
         let next = cur.join(&c);
-        if is_network_path(&next) {
+        // Names are compared by spelling first; then, whatever the spelling
+        // (case, Unicode folding), never look inside an automounter
+        // directory: a lookup there mounts a share.
+        if is_network_path(&next) || is_automount_dir(&cur) {
             return None;
         }
         let meta = std::fs::symlink_metadata(&next).ok()?;
@@ -379,6 +421,16 @@ pub fn path_from_file_url(url: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn automount_dirs_are_recognised() {
+        // auto_home is mounted on every Mac; the struct layout must be right
+        // for this to read "autofs".
+        assert!(super::is_automount_dir(std::path::Path::new("/System/Volumes/Data/home")));
+        assert!(!super::is_automount_dir(std::path::Path::new("/")));
+        assert!(!super::is_automount_dir(&std::env::temp_dir()));
+        assert!(super::is_automount_dir(std::path::Path::new("/no/such/dir")));
+    }
+
     use super::*;
 
     #[test]
