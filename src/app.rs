@@ -1349,7 +1349,7 @@ impl App {
         self.apply_theme_chrome();
         let args: Vec<PathBuf> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn")).map(PathBuf::from).collect();
         if self.settings.remember_session {
-            self.restore_session(&Session::load());
+            self.restore_session(&Session::load(), true);
         }
         if self.docs.is_empty() {
             self.new_doc();
@@ -1359,8 +1359,21 @@ impl App {
         }
     }
 
-    pub fn restore_session(&mut self, session: &Session) {
+    /// Restore a session. `trusted` is true only for the app's own
+    /// session.json; imported session files (File ▸ Load Session) never
+    /// restore snapshots and never bind documents to non-existent paths.
+    pub fn restore_session(&mut self, session: &Session, trusted: bool) {
+        let backup_root = std::fs::canonicalize(config::backup_dir()).ok();
         for f in &session.files {
+            // Snapshots must live in our own backup folder.
+            let backup: Option<PathBuf> = if trusted {
+                f.backup.as_ref().and_then(|b| std::fs::canonicalize(b).ok()).filter(|b| {
+                    backup_root.as_ref().map(|root| b.starts_with(root)).unwrap_or(false)
+                })
+            } else {
+                None
+            };
+            let f = &SessionFile { backup: backup.map(|b| b.to_string_lossy().to_string()), ..f.clone() };
             let before = self.docs.len();
             let mut idx = None;
             if let Some(p) = &f.path {

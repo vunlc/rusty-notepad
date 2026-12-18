@@ -103,7 +103,7 @@ impl App {
                 let files = dialogs::open_files(mtm, None);
                 if let Some(p) = files.first() {
                     match std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Session>(&b).ok()) {
-                        Some(s) => self.restore_session(&s),
+                        Some(s) => self.restore_session(&s, false),
                         None => dialogs::info(mtm, "Load Session", "This is not a valid session file."),
                     }
                 }

@@ -201,7 +201,33 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     while app.docs.len() > 1 {
         app.close_doc_silently(0);
     }
-    app.restore_session(&session);
+    // An imported session must not read snapshot files or bind documents to
+    // paths that don't exist.
+    let mut evil = session.clone();
+    let secret = dir.join("secret.txt");
+    std::fs::write(&secret, "secret").unwrap();
+    evil.files = vec![crate::config::SessionFile {
+        path: Some(dir.join("nonexistent/target.txt").to_string_lossy().to_string()),
+        backup: Some(secret.to_string_lossy().to_string()),
+        ..Default::default()
+    }];
+    let before = app.docs.len();
+    app.restore_session(&evil, false);
+    let leaked = (0..app.docs.len()).any(|i| {
+        app.switch_to(i);
+        app.sci.text() == "secret"
+    });
+    t.check("imported session cannot read arbitrary files", !leaked && app.docs.len() == before, || format!("{} docs", app.docs.len()));
+    // Even the trusted session ignores snapshots outside the backup folder.
+    let mut outside = session.clone();
+    outside.files = vec![crate::config::SessionFile { backup: Some(secret.to_string_lossy().to_string()), untitled_name: Some("x".into()), ..Default::default() }];
+    app.restore_session(&outside, true);
+    let leaked = (0..app.docs.len()).any(|i| {
+        app.switch_to(i);
+        app.sci.text() == "secret"
+    });
+    t.check("snapshot paths outside backup folder rejected", !leaked, || "read outside backup dir".into());
+    app.restore_session(&session, true);
     let restored = (0..app.docs.len()).any(|i| {
         app.switch_to(i);
         app.sci.text() == "unsaved work"
