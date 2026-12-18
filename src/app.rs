@@ -329,10 +329,6 @@ pub struct App {
     /// User Defined Languages (built-in samples + user folder).
     pub udls: Vec<crate::udl::UserLang>,
     pub incsearch: Option<crate::incsearch::IncSearchBar>,
-    /// -notabbar on the command line.
-    pub no_tabbar: bool,
-    /// -nosession / -multiInst: don't save the session at quit.
-    pub session_disabled: bool,
 }
 
 impl App {
@@ -450,8 +446,6 @@ impl App {
             find_char_range_last: "128-255".into(),
             udls: Vec::new(),
             incsearch: None,
-            no_tabbar: false,
-            session_disabled: false,
         };
         app.init_editor();
         app.init_results_view();
@@ -470,7 +464,7 @@ impl App {
         let (w, h) = (b.size.width, b.size.height);
         let df = self.distraction_free;
         let show_status = self.settings.show_status_bar && !df;
-        let show_tabs = self.settings.show_tab_bar && !df && !self.no_tabbar;
+        let show_tabs = self.settings.show_tab_bar && !df;
         let status_h = if show_status { STATUS_H } else { 0.0 };
         let tab_h = if show_tabs { TABBAR_H } else { 0.0 };
         let results_h = if self.results_visible { (h * 0.28).clamp(120.0, 320.0) } else { 0.0 };
@@ -1555,66 +1549,11 @@ impl App {
 
     fn startup(&mut self) {
         self.apply_theme_chrome();
-        let cl = crate::cmdline::CmdLine::from_env();
-        if cl.help {
-            dialogs::info(self.mtm, "Command Line Arguments", crate::cmdline::HELP);
-        }
-        self.no_tabbar = cl.no_tabbar;
-        if cl.always_on_top {
-            self.set_always_on_top(true);
-        }
-        if cl.x.is_some() || cl.y.is_some() {
-            let f = self.window.frame();
-            let screen_h = self.window.screen().map(|s| s.frame().size.height).unwrap_or(f.size.height);
-            let x = cl.x.unwrap_or(f.origin.x);
-            // -y counts from the top of the screen, as on Windows.
-            let y = cl.y.map(|y| screen_h - y - f.size.height).unwrap_or(f.origin.y);
-            self.window.setFrameOrigin(NSPoint::new(x, y));
-        }
-        // A second instance started with -multiInst never touches the session.
-        if self.settings.remember_session && !cl.no_session && !cl.multi_inst {
+        if self.settings.remember_session {
             self.restore_session(&Session::load(), true);
-        } else {
-            self.session_disabled = cl.no_session || cl.multi_inst;
         }
         if self.docs.is_empty() {
             self.new_doc();
-        }
-        let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) = cl.files.iter().cloned().partition(|p| p.is_dir());
-        for d in &dirs {
-            self.add_workspace_folder(d);
-        }
-        if !files.is_empty() {
-            // Files that don't exist yet are created on save, as in Notepad++.
-            let (exist, missing): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|p| p.exists());
-            self.open_paths(&exist);
-            for m in missing {
-                self.new_doc();
-                let abs = if m.is_absolute() { m } else { std::env::current_dir().unwrap_or_default().join(m) };
-                let i = self.cur;
-                self.docs[i].path = Some(abs);
-            }
-            if let Some(l) = &cl.lang {
-                self.set_language(l);
-            }
-            if cl.read_only {
-                self.docs[self.cur].read_only = true;
-                self.sci.send(SCI_SETREADONLY, 1, 0);
-            }
-            let s = &self.sci;
-            let pos = if let Some(p) = cl.pos {
-                Some(p.min(s.length()))
-            } else if let Some(l) = cl.line {
-                let line = l.saturating_sub(1).min(s.line_count().saturating_sub(1));
-                let col = cl.column.unwrap_or(1).saturating_sub(1);
-                Some(s.send(SCI_FINDCOLUMN, line, col as isize) as usize)
-            } else {
-                None
-            };
-            if let Some(p) = pos {
-                s.goto_pos(p);
-                s.send(SCI_SCROLLCARET, 0, 0);
-            }
         }
         self.layout();
     }
@@ -1886,7 +1825,7 @@ impl App {
 
     /// applicationShouldTerminate: true to quit.
     pub fn quit_requested(&mut self) -> bool {
-        let keep_session = self.settings.remember_session && !self.session_disabled;
+        let keep_session = self.settings.remember_session;
         let snapshot = keep_session && self.settings.backup_unsaved;
         if !self.confirm_workspaces_at_quit() {
             return false;
@@ -1902,7 +1841,7 @@ impl App {
         if keep_session {
             let session = self.build_session(snapshot);
             let _ = session.save();
-        } else if !self.session_disabled {
+        } else {
             let _ = Session::default().save();
         }
         self.save_settings();
@@ -2107,7 +2046,7 @@ impl App {
                     !m.recording && !m.steps.is_empty()
                 })
             }
-            FILE_OPEN_DEFAULT_VIEWER | FILE_CONTAINING_FOLDER_AS_WS | VIEW_MOVE_NEW_INSTANCE | VIEW_OPEN_NEW_INSTANCE => return d.path.is_some(),
+            FILE_OPEN_DEFAULT_VIEWER | FILE_CONTAINING_FOLDER_AS_WS => return d.path.is_some(),
             _ if (VIEW_IN_BROWSER_BASE..VIEW_IN_BROWSER_BASE + 4).contains(&tag) => return d.path.is_some(),
             _ if (THEME_BASE..THEME_BASE + 1000).contains(&tag) => {
                 let name = if tag == THEME_BASE { "Default" } else { crate::styles::theme_names().get((tag - THEME_BASE - 1) as usize).copied().unwrap_or("") };

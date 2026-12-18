@@ -7,7 +7,6 @@
 mod app;
 mod autocomplete;
 mod cmd;
-mod cmdline;
 mod commands;
 mod completion;
 mod config;

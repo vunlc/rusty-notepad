@@ -352,7 +352,6 @@ impl App {
             VIEW_ZOOM_SYNC => self.settings.zoom_sync = !self.settings.zoom_sync,
             VIEW_MOVE_OTHER => self.move_to_other_view(false),
             VIEW_CLONE_OTHER => self.move_to_other_view(true),
-            VIEW_MOVE_NEW_INSTANCE | VIEW_OPEN_NEW_INSTANCE => self.open_in_new_instance(id == VIEW_MOVE_NEW_INSTANCE),
             _ if (VIEW_TAB_N_BASE + 1..=VIEW_TAB_N_BASE + 9).contains(&id) => {
                 let i = (id - VIEW_TAB_N_BASE - 1) as usize;
                 if i < self.docs.len() {
@@ -779,22 +778,6 @@ impl App {
             s.send(SCI_SETMARGINRIGHT, 0, m);
         }
         self.layout();
-    }
-
-    fn open_in_new_instance(&mut self, mov: bool) {
-        let Some(p) = self.current_doc().path.clone() else {
-            dialogs::info(self.mtm, "New Instance", "Please save the document first.");
-            return;
-        };
-        if mov && self.is_dirty(self.cur) && !self.save_doc(self.cur) {
-            return;
-        }
-        let exe = std::env::current_exe().unwrap_or_default();
-        let line = self.sci.line_from_pos(self.sci.current_pos()) + 1;
-        let _ = std::process::Command::new(exe).arg("-multiInst").arg("-nosession").arg(format!("-n{line}")).arg(&p).spawn();
-        if mov {
-            self.close_doc_silently(self.cur);
-        }
     }
 
     /// Window ▸ Sort By.

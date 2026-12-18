@@ -30,18 +30,18 @@ Notepad++ is built on the Scintilla editing component and is Windows-only. This 
 | User Defined Languages | Notepad++'s UDL format (`userDefineLangs/*.xml`, the bundled samples included), the User Defined Language dialog, import/export, detection by extension |
 | Search extras | Incremental search bar, volatile find next/previous, change-history navigation, Find characters in range, Style one token, jump to styled tokens, copy styled text, paste to bookmarked lines |
 | Editing extras | Multi-select all/next (with case/whole-word variants), undo/skip a selection, Begin/End Select (also in column mode), Paste HTML/RTF, copy/cut/paste binary content, redact selection, sort by locale and length, read-only for all documents, the file system's locked attribute |
-| View extras | Post-It and Distraction Free modes, hide lines, non-printing and Unicode control characters, wrap symbol, right-to-left text, Monitoring (`tail -f`), view in browser, open in a new instance, pinned and coloured tabs, go to tab 1–9 |
+| View extras | Post-It and Distraction Free modes, hide lines, non-printing and Unicode control characters, wrap symbol, right-to-left text, Monitoring (`tail -f`), view in browser, pinned and coloured tabs, go to tab 1–9 |
 | Tools | MD5 / SHA-1 / SHA-256 / SHA-512 of text, files or the selection |
 | Settings | Preferences, Style Configurator, Shortcut Mapper, editable right-click menu (`contextMenu.xml`), import of themes and UDLs, menus in any of Notepad++'s ~90 languages (`nativeLang`) |
 | Printing | Print and Print Now (the selection if there is one), with syntax colours, Scintilla's colour modes, line numbers and a header/footer with Notepad++'s variables (**Settings ▸ Print Settings…**) |
-| Other | Detects files changed or deleted by other programs (asks to reload), Window ▸ Windows… and Sort By, command-line options (`--help` lists them), dark theme switches the window to dark appearance |
+| Other | Detects files changed or deleted by other programs (asks to reload), Window ▸ Windows… and Sort By, dark theme switches the window to dark appearance |
 
 ## Build and run
 
 Requirements: macOS 11 or newer, the Xcode command-line tools (`xcode-select --install`) and Rust (stable).
 
 ```sh
-cargo run --release -- path/to/file.txt   # run from the terminal
+cargo run --release                       # run from the terminal
 ./scripts/bundle.sh                       # build dist/Rusty Notepad.app
 open "dist/Rusty Notepad.app"
 ```
@@ -111,14 +111,14 @@ macOS conventions replace Notepad++'s Ctrl-based shortcuts where the two conflic
 | `ScintillaComponent/Printer.cpp` | `printing.rs` |
 | `WinControls/ColourPicker/WordStyleDlg.cpp` | `style_config.rs` |
 | `WinControls/Grid/ShortcutMapper.cpp`, `ContextMenu.cpp` | `shortcuts.rs`, `context_menu.rs` |
-| `FindIncrementDlg`, `RunMacroDlg`, `WindowsDlg`, `CmdLineParams` | `incsearch.rs`, `tools.rs`, `cmdline.rs` |
+| `FindIncrementDlg`, `RunMacroDlg`, `WindowsDlg` | `incsearch.rs`, `tools.rs` |
 | Remaining Edit/Search/View/Tools commands (`NppCommands.cpp`) | `extras.rs` |
 
 `src/scintilla_consts.rs` and `src/lang_table.rs` are generated from `Scintilla.h`/`SciLexer.h` and from Notepad++'s `_langNameInfoArray`.
 
 ## Differences from Notepad++
 
-- **Plugins, Plugins Admin, the Run menu and the Help menu are not included.** Notepad++ plugins are Windows DLLs that can't load on macOS. *About Rusty Notepad* is in the application menu.
+- **Plugins, Plugins Admin, the Run menu, the Help menu and command-line options are not included.** Files open from Finder, the Dock, `open -a "Rusty Notepad" file` or File ▸ Open; command-line arguments are ignored (`--selftest` remains as a test hook). Notepad++ plugins are Windows DLLs that can't load on macOS. *About Rusty Notepad* is in the application menu.
 - Windows-only features have no equivalent: the system tray, Windows Explorer/cmd integration (replaced by Finder and Terminal), shell extensions, the updater and the DOS OEM code pages other than 866 (not available in `encoding_rs`).
 - Shortcuts follow macOS conventions (see above) and can be changed in the Shortcut Mapper.
 

@@ -433,9 +433,7 @@ pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate)
     let move_clone = MenuBuilder::new(mtm, "Move/Clone Current Document");
     move_clone
         .item("Move to Other View", VIEW_MOVE_OTHER)
-        .item("Clone to Other View", VIEW_CLONE_OTHER)
-        .item("Move to New Instance", VIEW_MOVE_NEW_INSTANCE)
-        .item("Open in New Instance", VIEW_OPEN_NEW_INSTANCE);
+        .item("Clone to Other View", VIEW_CLONE_OTHER);
     let browsers = MenuBuilder::new(mtm, "View Current File in");
     for (i, b) in ["Safari", "Chrome", "Firefox", "Edge"].iter().enumerate() {
         browsers.item(b, VIEW_IN_BROWSER_BASE + i as isize);

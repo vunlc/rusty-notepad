@@ -256,8 +256,6 @@ pub const VIEW_WRAP_SYMBOL: isize = 1212;
 pub const VIEW_ZOOM_SYNC: isize = 1213;
 pub const VIEW_MOVE_OTHER: isize = 1214;
 pub const VIEW_CLONE_OTHER: isize = 1215;
-pub const VIEW_MOVE_NEW_INSTANCE: isize = 1216;
-pub const VIEW_OPEN_NEW_INSTANCE: isize = 1217;
 /// Tab ▸ 1st..9th Tab
 pub const VIEW_TAB_N_BASE: isize = 1220;
 pub const VIEW_TAB_FIRST: isize = 1230;
