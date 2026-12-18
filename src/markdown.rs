@@ -212,7 +212,12 @@ fn image_src(value: &str, base: Option<&Path>) -> Option<String> {
         return Some(v.to_string());
     }
     let path = if lower.starts_with("file://") {
-        PathBuf::from(percent_decode(&v[7..].trim_start_matches("localhost")))
+        let rest = &v[7..];
+        let rest = if rest.len() >= 9 && rest[..9].eq_ignore_ascii_case("localhost") { &rest[9..] } else { rest };
+        if !rest.starts_with('/') {
+            return None; // file://otherhost/…
+        }
+        PathBuf::from(percent_decode(rest.split(['?', '#']).next().unwrap_or("")))
     } else if v.contains(':') && !v.starts_with('/') && !v.starts_with('.') {
         return None; // some other scheme
     } else {
@@ -221,12 +226,29 @@ fn image_src(value: &str, base: Option<&Path>) -> Option<String> {
         resolve_path(rel, base)
     };
     let mime = image_mime(&path)?;
-    let meta = std::fs::metadata(&path).ok()?;
+    // Checked before any file system call: touching these mounts makes
+    // macOS contact other machines (and blocks the UI while it does).
+    if is_network_path(&path) {
+        return None;
+    }
+    let real = std::fs::canonicalize(&path).ok()?;
+    if is_network_path(&real) {
+        return None;
+    }
+    let meta = std::fs::metadata(&real).ok()?;
     if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES {
         return None;
     }
-    let bytes = std::fs::read(&path).ok()?;
+    let bytes = std::fs::read(&real).ok()?;
     Some(format!("data:{mime};base64,{}", base64(&bytes)))
+}
+
+/// Auto-mounted network locations (autofs `/net`, `/Network`, `/automount`)
+/// and file URLs naming another host.
+fn is_network_path(p: &Path) -> bool {
+    ["/net", "/Network", "/automount", "/System/Volumes/Data/net", "/System/Volumes/Data/Network"]
+        .iter()
+        .any(|root| p.starts_with(root))
 }
 
 fn image_mime(p: &Path) -> Option<&'static str> {
@@ -353,6 +375,8 @@ mod tests {
         assert_eq!(h.matches("src=\"data:image/png;base64,iVBORw==\"").count(), 2, "{h}");
         assert!(h.contains("src=\"https://e.com/a.png\"") && !h.contains("nope.png"), "{h}");
         assert_eq!(path_from_file_url(&expect_link), Some(dir.join("docs/other file.md")));
+        let net = render("![a](/net/somehost/x.png) ![b](file://somehost/x.png) ![c](../../../../../Network/x.png)", Some(&dir));
+        assert!(!net.contains("<img src") && !net.contains("somehost"), "{net}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
