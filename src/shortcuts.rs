@@ -250,15 +250,14 @@ fn is_dynamic_family(tag: isize) -> bool {
 // Shortcut Mapper dialog
 // ---------------------------------------------------------------------------
 
-const CATEGORIES: [&str; 4] = ["Main menu", "Macros", "Run commands", "Plugin commands"];
+const CATEGORIES: [&str; 3] = ["Main menu", "Macros", "Run commands"];
 const CAT_MAIN: usize = 0;
 const CAT_MACRO: usize = 1;
 const CAT_RUN: usize = 2;
-const CAT_PLUGIN: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
-    /// Main menu or plugin item: key of `settings.shortcuts`.
+    /// Main menu item: key of `settings.shortcuts`.
     Cmd(isize),
     Macro(usize),
     Run(usize),
@@ -299,8 +298,7 @@ fn collect_menu_entries(menu: &NSMenu, path: &str, out: &mut Vec<Entry>) {
         match item_command_key(&item) {
             Some(k) if is_dynamic_family(k) => {}
             Some(k) => {
-                let cat = if (PLUGIN_BASE..PLUGIN_END).contains(&k) { CAT_PLUGIN } else { CAT_MAIN };
-                out.push(Entry { cat, target: Target::Cmd(k), path: full, default: default_combo(&item), current: item_combo(&item) });
+                out.push(Entry { cat: CAT_MAIN, target: Target::Cmd(k), path: full, default: default_combo(&item), current: item_combo(&item) });
             }
             None => {
                 if let Some(c) = item_combo(&item) {

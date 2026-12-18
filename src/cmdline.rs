@@ -4,11 +4,10 @@
 use std::path::PathBuf;
 
 pub const HELP: &str = "Usage:\n\n\
-rusty-notepad [--help] [-multiInst] [-noPlugin] [-l<Language>] [-n<line>] [-c<column>] [-p<pos>] \
+rusty-notepad [--help] [-multiInst] [-l<Language>] [-n<line>] [-c<column>] [-p<pos>] \
 [-x<left>] [-y<top>] [-nosession] [-notabbar] [-ro] [-alwaysOnTop] [-openFoldersAsWorkspace] [filePath]\n\n\
 --help : This help message\n\
 -multiInst : Launch another Rusty Notepad instance\n\
--noPlugin : Launch without loading any plugin\n\
 -l<Language> : Open file or Ghost type with syntax highlighting of choice (e.g. -lpython)\n\
 -n<line> : Scroll to indicated line on filePath\n\
 -c<column> : Scroll to indicated column on filePath\n\
@@ -27,7 +26,6 @@ pub struct CmdLine {
     pub files: Vec<PathBuf>,
     pub help: bool,
     pub multi_inst: bool,
-    pub no_plugin: bool,
     pub lang: Option<String>,
     pub line: Option<usize>,
     pub column: Option<usize>,
@@ -53,8 +51,6 @@ impl CmdLine {
                 c.help = true;
             } else if lower == "-multiinst" {
                 c.multi_inst = true;
-            } else if lower == "-noplugin" {
-                c.no_plugin = true;
             } else if lower == "-nosession" {
                 c.no_session = true;
             } else if lower == "-notabbar" {

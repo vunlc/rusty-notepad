@@ -8,7 +8,8 @@
 //!   `localization::CMD_TO_NPP` / `SEL_TO_NPP`; `id="0"` is a separator;
 //! * `MenuEntryName` + `MenuItemName`: the first main-menu item with that
 //!   (English) title below that top-level menu;
-//! * `PluginEntryName` + `PluginCommandItemName`: a plugin command;
+//! * `PluginEntryName` + `PluginCommandItemName` (a Notepad++ plugin
+//!   command): ignored, Rusty Notepad has no plugins;
 //! * `FolderName` (+ optional `TranslateID`) groups consecutive items in a
 //!   submenu, `ItemNameAs` renames the item.
 //!
@@ -56,7 +57,6 @@ pub enum Source {
     /// Notepad++ command id (0 = separator).
     Id(u32),
     Menu { entry: String, item: String },
-    Plugin { plugin: String, command: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,11 +87,8 @@ pub fn parse(xml: &str) -> Option<Vec<CmItem>> {
             Source::Id(id as u32)
         } else {
             let (entry, item) = (attr("MenuEntryName"), attr("MenuItemName"));
-            let (plugin, command) = (attr("PluginEntryName"), attr("PluginCommandItemName"));
             if !entry.is_empty() && !item.is_empty() {
                 Source::Menu { entry, item }
-            } else if !plugin.is_empty() && !command.is_empty() {
-                Source::Plugin { plugin, command }
             } else {
                 continue;
             }
@@ -227,16 +224,6 @@ fn find_by_names(bar: &NSMenu, entry: &str, item: &str) -> Option<Retained<NSMen
         })
 }
 
-/// `getPluginCmdIdFromMenuEntryItemName`.
-fn find_plugin(plugins: &NSMenu, plugin: &str, command: &str) -> Option<Retained<NSMenuItem>> {
-    let (plugin, command) = (normalize_title(plugin), normalize_title(command));
-    items_of(plugins).filter(|p| p.submenu().is_some() && normalize_title(&p.title().to_string()) == plugin).find_map(|p| {
-        let sub = p.submenu()?;
-        let found = items_of(&sub).find(|c| !c.isSeparatorItem() && c.submenu().is_none() && normalize_title(&c.title().to_string()) == command);
-        found
-    })
-}
-
 fn action_name(item: &NSMenuItem) -> String {
     item.action().map(|a| a.name().to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -284,14 +271,13 @@ impl App {
                 Some(Mapped::Cmd(c)) => find_leaf(bar, &|it| it.tag() == c),
                 Some(Mapped::Sel(s)) => find_leaf(bar, &|it| it.tag() == 0 && action_name(it) == s),
                 // Our own command ids (all below Notepad++'s 40000+ range)
-                // are accepted too, except the dynamic plugin ids.
-                None if *id > 0 && *id < 40000 && !(PLUGIN_BASE..PLUGIN_END).contains(&(*id as isize)) => {
+                // are accepted too.
+                None if *id > 0 && *id < 40000 => {
                     find_leaf(bar, &|it| it.tag() == *id as isize)
                 }
                 None => None,
             },
             Source::Menu { entry, item } => find_by_names(bar, entry, item),
-            Source::Plugin { plugin, command } => find_plugin(&self.menus.plugins, plugin, command),
         }
     }
 
@@ -445,9 +431,7 @@ mod tests {
         assert_eq!(folder.len(), 5);
         assert_eq!(folder[0].translate_id, "contextMenu-styleAlloccurrencesOfToken");
         assert_eq!(folder[0].source, Source::Id(43022));
-        let renamed = items.iter().find(|i| !i.name_as.is_empty()).unwrap();
-        assert_eq!(renamed.name_as, "Copy Text with Syntax Highlighting");
-        assert_eq!(renamed.source, Source::Plugin { plugin: "NppExport".into(), command: "Copy all formats to clipboard".into() });
+        assert!(!items.iter().any(|i| i.folder == "Plugin commands"));
         assert_eq!(items.last().unwrap().source, Source::Menu { entry: "View".into(), item: "Hide lines".into() });
     }
 
@@ -462,11 +446,10 @@ mod tests {
             <Other id="1"/>
         </ScintillaContextMenu></NotepadPlus>"#;
         let items = parse(xml).unwrap();
-        assert_eq!(items.len(), 4, "incomplete item skipped");
+        assert_eq!(items.len(), 3, "incomplete and plugin items skipped");
         assert_eq!(items[0].source, Source::Id(0));
         assert_eq!(items[1].name_as, "Snip");
         assert_eq!(items[2].source, Source::Menu { entry: "Edit".into(), item: "Paste".into() });
-        assert_eq!(items[3].folder, "F");
         assert_eq!(parse("<Other/>"), None);
         assert_eq!(parse("not xml"), None);
         assert_eq!(parse("<NotepadPlus/>"), Some(vec![]));

@@ -127,7 +127,6 @@ pub struct Menus {
     pub run: Retained<NSMenu>,
     pub macros: Retained<NSMenu>,
     pub udl: Retained<NSMenu>,
-    pub plugins: Retained<NSMenu>,
 }
 
 pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate) -> Menus {
@@ -592,7 +591,6 @@ pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate)
     let settings = MenuBuilder::new(mtm, "Settings");
     let import = MenuBuilder::new(mtm, "Import");
     import
-        .item("Import plugin(s)…", SETTINGS_IMPORT_PLUGIN)
         .item("Import style theme(s)…", SETTINGS_IMPORT_THEME)
         .item("Import User Defined Language(s)…", SETTINGS_IMPORT_UDL);
     settings
@@ -636,9 +634,6 @@ pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate)
     run.menu.setDelegate(Some(ProtocolObject::from_ref(delegate)));
     bar.sub("Run", &run);
 
-    // --- Plugins ---------------------------------------------------------
-    let plugins = MenuBuilder::new(mtm, "Plugins");
-    bar.sub("Plugins", &plugins);
 
     // --- Window ----------------------------------------------------------
     let window = MenuBuilder::new(mtm, "Window");
@@ -695,7 +690,6 @@ pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate)
         run: run.menu.clone(),
         macros: macro_m.menu.clone(),
         udl: udl.menu.clone(),
-        plugins: plugins.menu.clone(),
     }
 }
 

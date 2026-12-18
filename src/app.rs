@@ -148,7 +148,6 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     });
     if r.is_some() {
         flush_pending();
-        crate::plugins_host::flush();
     }
     r
 }
@@ -179,11 +178,6 @@ fn mark_pending(flag: u32) {
 }
 
 pub fn dispatch(id: isize) {
-    // Plugin commands run with the app released (they call back into it).
-    if (cmd::PLUGIN_BASE..cmd::PLUGIN_END).contains(&id) {
-        crate::plugins_host::run(id);
-        return;
-    }
     let recording = MACRO.with(|m| m.borrow().recording);
     if recording && cmd::is_recordable(id) {
         MACRO.with(|m| {
@@ -222,8 +216,6 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
         let code = crate::selftest::run(&mut app, &dir);
         std::process::exit(code);
     }
-    let no_plugin = crate::cmdline::CmdLine::from_env().no_plugin;
-    let plugin_errors = if no_plugin { Vec::new() } else { crate::plugins_host::init(&app.sci, &app.other.sci, None) };
     app.build_dynamic_main_menus();
     if app.settings.ui_language != "english" {
         app.apply_ui_language();
@@ -244,11 +236,6 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
     unsafe {
         let _ = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(30.0, delegate, sel!(backupTimer:), None, true);
         let _ = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(1.0, delegate, sel!(panelTimer:), None, true);
-    }
-    crate::plugins_host::notify(crate::plugins::nppm::NPPN_READY, 0);
-    crate::plugins_host::flush();
-    if !plugin_errors.is_empty() {
-        eprintln!("Plugin load errors:\n{}", plugin_errors.join("\n"));
     }
     #[allow(deprecated)]
     nsapp.activateIgnoringOtherApps(true);
@@ -271,7 +258,6 @@ pub fn on_sci_notification(which: u8, n: &SCNotification) {
         return;
     }
     let handled = with_app(|a| a.handle_notification(which, n));
-    crate::plugins_host::forward_sci(which, n);
     if handled.is_none() {
         match n.code as i64 {
             SCN_SAVEPOINTREACHED | SCN_SAVEPOINTLEFT => mark_pending(PENDING_CHROME),
@@ -857,7 +843,6 @@ impl App {
         self.sci.send(SCI_SETXOFFSET, st.x_offset.max(0) as usize, 0);
         self.sci.send(SCI_SETFIRSTVISIBLELINE, st.first_line, 0);
         self.reset_scroll_tracking();
-        self.plugin_notify(crate::plugins::nppm::NPPN_BUFFERACTIVATED);
         self.refresh_chrome();
         self.on_update_ui(true);
         self.panels_doc_changed();
@@ -918,17 +903,6 @@ impl App {
 
     /// Open `path` in the active view (no check of the other view).
     pub(crate) fn open_file_here(&mut self, path: &Path) -> Result<usize, String> {
-        let before = self.docs.len();
-        let r = self.open_file_here_inner(path);
-        if let Ok(i) = r {
-            if self.docs.len() > before {
-                crate::plugins_host::notify(crate::plugins::nppm::NPPN_FILEOPENED, self.docs[i].sci_doc as usize);
-            }
-        }
-        r
-    }
-
-    fn open_file_here_inner(&mut self, path: &Path) -> Result<usize, String> {
         if let Some(i) = self.find_doc_by_path(path) {
             self.switch_to(i);
             return Ok(i);
@@ -1036,7 +1010,6 @@ impl App {
 
     /// Write current text of document `idx` to `path`.
     pub(crate) fn write_doc(&mut self, idx: usize, path: &Path) -> Result<(), String> {
-        crate::plugins_host::notify(crate::plugins::nppm::NPPN_FILEBEFORESAVE, self.docs[idx].sci_doc as usize);
         let prev = self.cur;
         if idx != self.cur {
             self.switch_to(idx);
@@ -1091,7 +1064,6 @@ impl App {
     }
 
     fn mark_saved(&mut self, idx: usize, path: &Path) {
-        crate::plugins_host::notify(crate::plugins::nppm::NPPN_FILESAVED, self.docs[idx].sci_doc as usize);
         let prev = self.cur;
         if idx != self.cur {
             self.switch_to(idx);
@@ -1170,9 +1142,6 @@ impl App {
         if idx >= self.docs.len() {
             return;
         }
-        let bid = self.docs[idx].sci_doc as usize;
-        crate::plugins_host::notify(crate::plugins::nppm::NPPN_FILEBEFORECLOSE, bid);
-        crate::plugins_host::notify(crate::plugins::nppm::NPPN_FILECLOSED, bid);
         if self.docs.len() == 1 && !self.other.docs.is_empty() {
             // The view becomes empty: the other view takes over.
             let d = self.docs.remove(0);
@@ -1930,7 +1899,6 @@ impl App {
                 return false;
             }
         }
-        crate::plugins_host::shutdown(self);
         if keep_session {
             let session = self.build_session(snapshot);
             let _ = session.save();

@@ -25,8 +25,6 @@ mod localization;
 mod menu;
 mod npc;
 mod panels;
-mod plugins;
-mod plugins_host;
 mod printing;
 mod project;
 mod sci;

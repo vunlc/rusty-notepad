@@ -51,27 +51,6 @@ pub fn hash_hex(algo: usize, data: &[u8]) -> String {
 pub const HASH_NAMES: [&str; 4] = ["MD5", "SHA-1", "SHA-256", "SHA-512"];
 
 impl App {
-    /// The file name under the caret (NPPM_GETFILENAMEATCURSOR).
-    pub(crate) fn filename_at_cursor(&self) -> String {
-        let s = &self.sci;
-        let pos = s.current_pos();
-        let line = s.line_from_pos(pos);
-        let start = s.line_start(line);
-        let text = s.line_text(line);
-        let col = pos - start;
-        let ok = |c: char| c.is_alphanumeric() || "._-/~:\\+%@".contains(c);
-        let chars: Vec<(usize, char)> = text.char_indices().collect();
-        let mut a = chars.iter().position(|(i, _)| *i >= col).unwrap_or(chars.len());
-        let mut b = a;
-        while a > 0 && ok(chars[a - 1].1) {
-            a -= 1;
-        }
-        while b < chars.len() && ok(chars[b].1) {
-            b += 1;
-        }
-        chars[a..b].iter().map(|(_, c)| c).collect()
-    }
-
     /// Monitoring (tail -f): reload monitored files that changed.
     pub(crate) fn monitor_tick(&mut self) {
         for i in 0..self.docs.len() {
@@ -444,7 +423,6 @@ impl App {
             SETTINGS_PRINT => self.show_print_settings(),
             SETTINGS_SHORTCUT_MAPPER => self.show_shortcut_mapper(),
             SETTINGS_UDL => self.show_udl_dialog(),
-            SETTINGS_IMPORT_PLUGIN => self.import_plugins(),
             SETTINGS_IMPORT_THEME => self.import_files("themes", "Import style theme(s)", "The theme(s) will be listed in Settings ▸ Style Theme after a restart."),
             SETTINGS_IMPORT_UDL => {
                 self.import_files("userDefineLangs", "Import User Defined Language(s)", "");
@@ -454,11 +432,6 @@ impl App {
                 let p = crate::context_menu::ensure_user_file();
                 self.open_paths(&[p]);
                 self.set_status_message("contextMenu.xml changes apply at the next right-click in the editor");
-            }
-            SETTINGS_OPEN_PLUGINS_DIR => {
-                let d = crate::plugins_host::plugins_dir();
-                let _ = std::fs::create_dir_all(&d);
-                let _ = std::process::Command::new("open").arg(&d).spawn();
             }
 
             // ---------------- Tools ----------------
@@ -507,17 +480,8 @@ impl App {
         }
     }
 
-    /// Plugins menu and the other menus whose items come from settings.
+    /// The menus whose items come from settings (Run, Macro, UDL).
     pub(crate) fn build_dynamic_main_menus(&mut self) {
-        let mtm = self.mtm;
-        let pm = self.menus.plugins.clone();
-        pm.removeAllItems();
-        crate::plugins_host::build_menu(mtm, &pm);
-        if crate::plugins_host::count() > 0 {
-            pm.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm));
-        }
-        pm.addItem(&crate::menu::make_item(mtm, "Open Plugins Folder…", SETTINGS_OPEN_PLUGINS_DIR, "", Default::default()));
-        pm.addItem(&crate::menu::make_item(mtm, "Import Plugin(s)…", SETTINGS_IMPORT_PLUGIN, "", Default::default()));
         let run = self.menus.run.clone();
         self.fill_run_menu(&run);
         let mac = self.menus.macros.clone();
@@ -532,7 +496,6 @@ impl App {
     pub(crate) fn apply_ui_language(&mut self) {
         let tr = crate::localization::load(&self.settings.ui_language);
         crate::localization::apply_to_menu(&self.menus.bar, tr.as_ref());
-        crate::plugins_host::notify(crate::plugins::nppm::NPPN_NATIVELANGCHANGED, 0);
     }
 
     pub(crate) fn fill_run_menu(&self, menu: &objc2_app_kit::NSMenu) {
@@ -944,25 +907,6 @@ impl App {
         }
     }
 
-    fn import_plugins(&mut self) {
-        let files = dialogs::open_files(self.mtm, None);
-        let dir = crate::plugins_host::plugins_dir();
-        let mut done = Vec::new();
-        for f in files {
-            if f.extension().map(|e| e != "dylib").unwrap_or(true) {
-                continue;
-            }
-            let Some(stem) = f.file_stem().map(|s| s.to_string_lossy().to_string()) else { continue };
-            let target = dir.join(&stem);
-            if std::fs::create_dir_all(&target).is_ok() && std::fs::copy(&f, target.join(format!("{stem}.dylib"))).is_ok() {
-                done.push(stem);
-            }
-        }
-        if !done.is_empty() {
-            dialogs::info(self.mtm, "Import plugin(s)", &format!("Imported: {}\n\nRestart Rusty Notepad to load them.", done.join(", ")));
-        }
-    }
-
     fn import_files(&mut self, sub: &str, title: &str, note: &str) {
         let files = dialogs::open_files(self.mtm, None);
         let dir = crate::config::config_dir().join(sub);
@@ -982,9 +926,8 @@ impl App {
 
     fn debug_info(&mut self) {
         let os = std::process::Command::new("sw_vers").arg("-productVersion").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        let plugins = crate::plugins_host::names();
         let info = format!(
-            "Rusty Notepad v{} ({} build)\nBuilt from Notepad++ 8.9.9.1 sources\nScintilla {} / Lexilla {}\nPath: {}\nSettings: {}\nOS: macOS {} ({})\nPlugins: {}",
+            "Rusty Notepad v{} ({} build)\nBuilt from Notepad++ 8.9.9.1 sources\nScintilla {} / Lexilla {}\nPath: {}\nSettings: {}\nOS: macOS {} ({})",
             env!("CARGO_PKG_VERSION"),
             if cfg!(debug_assertions) { "debug" } else { "release" },
             include_str!("../vendor/scintilla/version.txt").trim(),
@@ -992,8 +935,7 @@ impl App {
             std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
             crate::config::config_dir().display(),
             os,
-            std::env::consts::ARCH,
-            if plugins.is_empty() { "none".to_string() } else { plugins.join(", ") }
+            std::env::consts::ARCH
         );
         if dialogs::alert(self.mtm, "Debug Info", &info, &["Copy debug info into clipboard", "OK"], false) == 0 {
             self.copy_to_clipboard(&info);

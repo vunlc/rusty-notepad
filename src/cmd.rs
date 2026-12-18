@@ -279,11 +279,9 @@ pub const VIEW_MONITOR: isize = 1254;
 
 pub const SETTINGS_STYLE_CONFIG: isize = 602;
 pub const SETTINGS_SHORTCUT_MAPPER: isize = 603;
-pub const SETTINGS_IMPORT_PLUGIN: isize = 604;
 pub const SETTINGS_IMPORT_THEME: isize = 605;
 pub const SETTINGS_EDIT_CONTEXT_MENU: isize = 606;
 pub const SETTINGS_UDL: isize = 607;
-pub const SETTINGS_OPEN_PLUGINS_DIR: isize = 608;
 pub const SETTINGS_IMPORT_UDL: isize = 609;
 pub const SETTINGS_PRINT: isize = 610;
 
@@ -358,9 +356,6 @@ pub const RUN_SAVED_BASE: isize = 17100;
 /// Language ▸ User Defined Language ▸ (index)
 pub const LANG_UDL_BASE: isize = 18000;
 pub const LANG_UDL_FOLDER: isize = 17999;
-/// Plugins ▸ plugin p, command c: base + p*100 + c
-pub const PLUGIN_BASE: isize = 20000;
-pub const PLUGIN_END: isize = 30000;
 
 pub fn is_panel_command(id: isize) -> bool {
     id == DOCK_CLOSE || (DOCK_SELECT_BASE..MACRO_SAVED_BASE).contains(&id)

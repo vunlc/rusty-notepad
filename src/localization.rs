@@ -328,11 +328,9 @@ pub static CMD_TO_NPP: &[(isize, u32)] = &[
     (VIEW_MONITOR, 44097),
     (SETTINGS_STYLE_CONFIG, 46001),
     (SETTINGS_SHORTCUT_MAPPER, 48009),
-    (SETTINGS_IMPORT_PLUGIN, 48005),
     (SETTINGS_IMPORT_THEME, 48006),
     (SETTINGS_EDIT_CONTEXT_MENU, 48018),
     (SETTINGS_UDL, 46250),
-    (SETTINGS_OPEN_PLUGINS_DIR, 48014),
     (LANG_UDL_FOLDER, 46300),
     (MACRO_SAVE, 42025),
     (HELP_CMDLINE, 47010),
@@ -412,7 +410,6 @@ pub static TOP_MENUS: &[(&str, &str)] = &[
     ("Tools", "tools"),
     ("Macro", "macro"),
     ("Run", "run"),
-    ("Plugins", "Plugins"),
     ("Window", "Window"),
 ];
 

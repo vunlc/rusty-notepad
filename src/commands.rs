@@ -594,7 +594,6 @@ impl App {
         self.docs[self.cur].udl = None;
         self.docs[self.cur].lang = name.to_string();
         self.apply_language();
-        self.plugin_notify(crate::plugins::nppm::NPPN_LANGCHANGED);
     }
 
     // ---------------------------------------------------------------
