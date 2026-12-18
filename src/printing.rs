@@ -657,3 +657,40 @@ mod tests {
         assert_eq!(bgr_to_rgb(0x332211), 0x112233);
     }
 }
+
+impl App {
+    /// Notepad++ Preferences ▸ Print: line numbers, colour mode, header and footer.
+    pub(crate) fn show_print_settings(&mut self) {
+        use crate::dialogs::Form;
+        let st = &self.settings;
+        let mut f = Form::new(
+            self.mtm,
+            "Print Settings",
+            "Header and footer variables: $(FULL_CURRENT_PATH), $(CURRENT_DIRECTORY), $(FILE_NAME), $(NAME_PART), $(EXT_PART), $(SHORT_DATE), $(LONG_DATE), $(TIME), $(CURRENT_PRINTING_PAGE).",
+            460.0,
+        );
+        let line_numbers = f.check("Print line numbers", st.print_line_numbers);
+        let modes: Vec<String> = ["WYSIWYG", "Invert", "Black on white", "No background colour", "No background colour, default background", "Screen colours"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let mode = f.popup("Colour:", &modes, st.print_colour_mode as usize);
+        let header = f.check("Print header", st.print_header);
+        let h: Vec<usize> = ["Header left:", "Header middle:", "Header right:"].iter().zip(&st.print_header_parts).map(|(l, v)| f.field(l, v, 340.0)).collect();
+        let footer = f.check("Print footer", st.print_footer);
+        let ft: Vec<usize> = ["Footer left:", "Footer middle:", "Footer right:"].iter().zip(&st.print_footer_parts).map(|(l, v)| f.field(l, v, 340.0)).collect();
+        if f.run(&["OK", "Cancel"]) != 0 {
+            return;
+        }
+        let st = &mut self.settings;
+        st.print_line_numbers = f.checked(line_numbers);
+        st.print_colour_mode = f.selected(mode).min(5) as u8;
+        st.print_header = f.checked(header);
+        st.print_footer = f.checked(footer);
+        for i in 0..3 {
+            st.print_header_parts[i] = f.text(h[i]);
+            st.print_footer_parts[i] = f.text(ft[i]);
+        }
+        let _ = st.save();
+    }
+}

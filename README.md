@@ -34,7 +34,7 @@ Notepad++ is built on the Scintilla editing component and is Windows-only. This 
 | View extras | Post-It and Distraction Free modes, hide lines, non-printing and Unicode control characters, wrap symbol, right-to-left text, Monitoring (`tail -f`), view in browser, open in a new instance, pinned and coloured tabs, go to tab 1–9 |
 | Run / Tools | Run dialog with Notepad++'s variables (`$(FULL_CURRENT_PATH)`, `$(CURRENT_WORD)`, …; every value is shell-quoted), saved commands with shortcuts, MD5 / SHA-1 / SHA-256 / SHA-512 of text, files or the selection |
 | Settings | Preferences, Style Configurator, Shortcut Mapper, editable right-click menu (`contextMenu.xml`), import of plugins, themes and UDLs, menus in any of Notepad++'s ~90 languages (`nativeLang`) |
-| Printing | Print and Print Now, with syntax colours, line numbers and header/footer |
+| Printing | Print and Print Now (the selection if there is one), with syntax colours, Scintilla's colour modes, line numbers and a header/footer with Notepad++'s variables (**Settings ▸ Print Settings…**) |
 | Other | Detects files changed or deleted by other programs (asks to reload), Window ▸ Windows… and Sort By, command-line options (`--help` lists them), dark theme switches the window to dark appearance |
 
 ## Build and run
@@ -58,7 +58,7 @@ cargo test                                          # unit tests (encodings, sea
 cargo run -- --selftest /tmp/rusty-notepad-selftest # end-to-end test driving the real editor
 ```
 
-The self-test starts the real application with a live Scintilla view and runs about 65 checks without user interaction. It covers line operations, find/replace and regex replacement, the results panel, bookmarks, encodings and saving, language detection and lexing, folding, comments, auto-indent, tab state, macros, session snapshot/restore, split view, docking panels, the Function List, incremental search, hashing, hidden lines, multi-selection and themes. It exits with a non-zero status if any check fails.
+The self-test starts the real application with a live Scintilla view and runs about 85 checks without user interaction. It covers line operations, find/replace and regex replacement, the results panel, bookmarks, encodings and saving, language detection and lexing, folding, comments, auto-indent, tab state, macros, session snapshot/restore, split view, docking panels, the Function List, incremental search, hashing, hidden lines, multi-selection, User Defined Languages, shortcut overrides, the right-click menu, style overrides and themes. It exits with a non-zero status if any check fails.
 
 ## Keyboard shortcuts
 

@@ -597,6 +597,7 @@ pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate)
         .item("Import User Defined Language(s)…", SETTINGS_IMPORT_UDL);
     settings
         .item("Preferences…", SETTINGS_PREFERENCES)
+        .item("Print Settings…", SETTINGS_PRINT)
         .item("Style Configurator…", SETTINGS_STYLE_CONFIG)
         .sub("Style Theme", &themes)
         .item("Shortcut Mapper…", SETTINGS_SHORTCUT_MAPPER)

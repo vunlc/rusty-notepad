@@ -285,6 +285,7 @@ pub const SETTINGS_EDIT_CONTEXT_MENU: isize = 606;
 pub const SETTINGS_UDL: isize = 607;
 pub const SETTINGS_OPEN_PLUGINS_DIR: isize = 608;
 pub const SETTINGS_IMPORT_UDL: isize = 609;
+pub const SETTINGS_PRINT: isize = 610;
 
 pub const MACRO_SAVE: isize = 704;
 pub const MACRO_DELETE: isize = 705;

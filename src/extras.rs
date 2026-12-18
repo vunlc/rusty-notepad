@@ -441,6 +441,7 @@ impl App {
 
             // ---------------- Settings ----------------
             SETTINGS_STYLE_CONFIG => self.show_style_configurator(),
+            SETTINGS_PRINT => self.show_print_settings(),
             SETTINGS_SHORTCUT_MAPPER => self.show_shortcut_mapper(),
             SETTINGS_UDL => self.show_udl_dialog(),
             SETTINGS_IMPORT_PLUGIN => self.import_plugins(),

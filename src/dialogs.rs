@@ -503,10 +503,8 @@ impl Form {
         tv.setString(&s(value));
         tv.setRichText(false);
         tv.setFont(Some(&NSFont::userFixedPitchFontOfSize(12.0).unwrap_or_else(|| NSFont::systemFontOfSize(12.0))));
-        unsafe {
-            tv.setAutomaticQuoteSubstitutionEnabled(false);
-            tv.setAutomaticDashSubstitutionEnabled(false);
-        }
+        tv.setAutomaticQuoteSubstitutionEnabled(false);
+        tv.setAutomaticDashSubstitutionEnabled(false);
         sv.setDocumentView(Some(&tv));
         if !lbl.is_empty() {
             self.note(lbl);
@@ -650,6 +648,7 @@ impl Form {
         }
     }
 
+    #[allow(dead_code)]
     pub fn color_value(&self, i: usize) -> Option<u32> {
         match &self.controls[i] {
             Control::Color(w) => crate::styles::color_from_ns(&w.color()),
