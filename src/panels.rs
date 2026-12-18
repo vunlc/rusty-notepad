@@ -236,7 +236,7 @@ impl TreePanel {
         }
         if columns.len() == 1 {
             ov.setHeaderView(None);
-            unsafe { ov.setColumnAutoresizingStyle(objc2_app_kit::NSTableViewColumnAutoresizingStyle::FirstColumnOnlyAutoresizingStyle) };
+            ov.setColumnAutoresizingStyle(objc2_app_kit::NSTableViewColumnAutoresizingStyle::FirstColumnOnlyAutoresizingStyle);
         }
         ov.setRowHeight(18.0);
         unsafe {
@@ -464,7 +464,6 @@ pub struct Panels {
     pub clip_change: isize,
     pub funclist_dirty: bool,
     pub funclist_sorted: bool,
-    pub funclist_doc: u64,
     /// (panel, node) the context menu was opened on.
     pub ctx: Option<(String, Option<usize>)>,
     pub projects: [crate::project::ProjectWorkspace; 3],
@@ -490,7 +489,7 @@ impl Panels {
         popup.setFont(Some(&NSFont::systemFontOfSize(12.0)));
         dock.addSubview(&popup);
         let close = button(mtm, "×", cmd::DOCK_CLOSE, NSRect::new(NSPoint::new(0.0, 2.0), NSSize::new(26.0, 24.0)));
-        unsafe { close.setToolTip(Some(&NSString::from_str("Close panel"))) };
+        close.setToolTip(Some(&NSString::from_str("Close panel")));
         dock.addSubview(&close);
         Panels {
             dock,
@@ -503,7 +502,6 @@ impl Panels {
             clip_change: -1,
             funclist_dirty: true,
             funclist_sorted: false,
-            funclist_doc: 0,
             ctx: None,
             projects: Default::default(),
         }
@@ -519,7 +517,7 @@ pub fn button(mtm: MainThreadMarker, title: &str, tag: isize, frame: NSRect) -> 
     b.setTag(tag);
     b.setFrame(frame);
     b.setFont(Some(&NSFont::systemFontOfSize(12.0)));
-    b.setBezelStyle(objc2_app_kit::NSBezelStyle::Rounded);
+    b.setBezelStyle(objc2_app_kit::NSBezelStyle::Push);
     b
 }
 
@@ -529,7 +527,7 @@ fn flipped_toolbar(mtm: MainThreadMarker, buttons: &[(&str, isize, &str)]) -> Re
     for (title, tag, tip) in buttons {
         let w = (title.chars().count() as f64 * 8.0 + 16.0).max(28.0);
         let b = button(mtm, title, *tag, NSRect::new(NSPoint::new(x, 2.0), NSSize::new(w, 24.0)));
-        unsafe { b.setToolTip(Some(&NSString::from_str(tip))) };
+        b.setToolTip(Some(&NSString::from_str(tip)));
         v.addSubview(&b);
         x += w + 4.0;
     }
@@ -695,7 +693,7 @@ impl App {
                     }
                     sf.setAction(Some(sel!(command:)));
                 });
-                unsafe { sf.setPlaceholderString(Some(&NSString::from_str("Search"))) };
+                sf.setPlaceholderString(Some(&NSString::from_str("Search")));
                 ui.search = Some(sf);
                 ui.tree = Some(TreePanel::new(mtm, id, &[("Function", 260.0)]));
             }
@@ -962,7 +960,7 @@ impl App {
         let Some(t) = self.tree(DOCLIST) else { return };
         let mut b = TreeBuilder::default();
         let mut sel = None;
-        let mut add = |b: &mut TreeBuilder, pane: u8, i: usize, d: &crate::app::Doc, dirty: bool| {
+        let add = |b: &mut TreeBuilder, pane: u8, i: usize, d: &crate::app::Doc, dirty: bool| {
             let name = d.display_name();
             let (stem, ext) = match name.rfind('.') {
                 Some(p) if p > 0 => (name[..p].to_string(), name[p + 1..].to_string()),

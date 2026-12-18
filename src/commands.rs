@@ -857,36 +857,6 @@ impl App {
         s.call(SCI_ENDUNDOACTION);
     }
 
-    fn word_completion(&mut self) {
-        let s = &self.sci;
-        let pos = s.current_pos();
-        let start = s.send(SCI_WORDSTARTPOSITION, pos, 1) as usize;
-        if start >= pos {
-            return;
-        }
-        let prefix = s.text_range(start, pos);
-        let lower = prefix.to_lowercase();
-        let text = s.text();
-        let mut words: Vec<String> = text
-            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .filter(|w| w.len() > prefix.len() && w.to_lowercase().starts_with(&lower))
-            .map(|w| w.to_string())
-            .collect();
-        let lang = self.current_doc().lang.clone();
-        if let Some(def) = self.langs.get(&lang) {
-            for (_, kws) in &def.keywords {
-                words.extend(kws.split_whitespace().filter(|w| w.len() > prefix.len() && w.to_lowercase().starts_with(&lower)).map(|w| w.to_string()));
-            }
-        }
-        words.sort_by_key(|w| w.to_lowercase());
-        words.dedup();
-        if words.is_empty() {
-            return;
-        }
-        s.send(SCI_AUTOCSETSEPARATOR, '\n' as usize, 0);
-        s.send_str(SCI_AUTOCSHOW, prefix.len(), &words.join("\n"));
-    }
-
     fn goto_bookmark(&mut self, next: bool) {
         let s = &self.sci;
         let line = s.line_from_pos(s.current_pos());

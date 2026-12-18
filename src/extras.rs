@@ -8,7 +8,6 @@ use crate::app::{indic_mark_style, App, INDIC_FOUND, MARK_BOOKMARK};
 use crate::cmd::*;
 use crate::dialogs;
 use crate::scintilla_consts::*;
-use objc2::AnyThread;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSPasteboard, NSPasteboardTypeString, NSWindowStyleMask};
 use objc2_foundation::{NSData, NSString};
 use std::path::PathBuf;

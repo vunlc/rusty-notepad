@@ -345,7 +345,7 @@ impl App {
             }
             NPPM_GETNPPVERSION => ((8 << 16) | 991) as isize,
             NPPM_GETPOSFROMBUFFERID => match self.find_buffer(w) {
-                Some((p, i)) => (((p as isize) << 30) | i as isize),
+                Some((p, i)) => ((p as isize) << 30) | i as isize,
                 None => -1,
             },
             NPPM_GETFULLPATHFROMBUFFERID => match self.doc_by_buffer(w).map(|d| d.full_name()) {

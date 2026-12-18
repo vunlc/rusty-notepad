@@ -40,7 +40,7 @@ impl IncSearchBar {
         btn("<", 300.0, 32.0, |a| a.incremental_search(false, true));
         btn(">", 334.0, 32.0, |a| a.incremental_search(true, true));
         let field = NSSearchField::initWithFrame(NSSearchField::alloc(mtm), rect(82.0, 4.0, 212.0, 22.0));
-        unsafe { field.setSendsSearchStringImmediately(true) };
+        field.setSendsSearchStringImmediately(true);
         let t = ClosureTarget::new(mtm, || {
             with_app(|a| a.incremental_search(true, false));
         });

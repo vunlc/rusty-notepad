@@ -45,6 +45,7 @@ define_class!(
         }
 
         #[unsafe(method(resetCursorRects))]
+        #[allow(deprecated)]
         fn reset_cursor_rects(&self) {
             self.addCursorRect_cursor(self.bounds(), &NSCursor::resizeLeftRightCursor());
         }
