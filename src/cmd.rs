@@ -170,8 +170,6 @@ pub const MACRO_PLAY: isize = 702;
 pub const MACRO_RUN_MULTI: isize = 703;
 
 pub const HELP_ABOUT: isize = 800;
-pub const HELP_HOMEPAGE: isize = 801;
-pub const HELP_NPP_HOME: isize = 802;
 
 /// Language ▸ (index into langs::menu_langs()); `LANG_NONE` = Normal text.
 pub const LANG_NONE: isize = 9999;
@@ -288,10 +286,6 @@ pub const SETTINGS_PRINT: isize = 610;
 pub const MACRO_SAVE: isize = 704;
 pub const MACRO_DELETE: isize = 705;
 
-pub const HELP_CMDLINE: isize = 803;
-pub const HELP_MANUAL: isize = 804;
-pub const HELP_FORUM: isize = 805;
-pub const HELP_DEBUG_INFO: isize = 806;
 
 /// Tools ▸ MD5 / SHA-1 / SHA-256 / SHA-512: base + algo*3 + (0 generate,
 /// 1 from files, 2 selection to clipboard)

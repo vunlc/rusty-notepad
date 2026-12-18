@@ -659,22 +659,8 @@ pub fn build_main_menu(mtm: MainThreadMarker, delegate: &crate::ui::AppDelegate)
         .sep();
     bar.sub("Window", &window);
 
-    // --- Help ------------------------------------------------------------
-    let help = MenuBuilder::new(mtm, "Help");
-    help.item("Command Line Arguments…", HELP_CMDLINE)
-        .sep()
-        .item("Rusty Notepad Home", HELP_HOMEPAGE)
-        .item("Notepad++ Project Home", HELP_NPP_HOME)
-        .item("Notepad++ Online User Manual", HELP_MANUAL)
-        .item("Notepad++ Community (Forum)", HELP_FORUM)
-        .sep()
-        .item("Debug Info…", HELP_DEBUG_INFO)
-        .item("About Rusty Notepad", HELP_ABOUT);
-    bar.sub("Help", &help);
-
     app.setMainMenu(Some(&bar.menu));
     app.setWindowsMenu(Some(&window.menu));
-    app.setHelpMenu(Some(&help.menu));
 
     Menus {
         bar: bar.menu.clone(),

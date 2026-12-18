@@ -208,8 +208,6 @@ pub static CMD_TO_NPP: &[(isize, u32)] = &[
     (MACRO_PLAY, 42021),           // IDM_MACRO_PLAYBACKRECORDEDMACRO
     (MACRO_RUN_MULTI, 42032),      // IDM_MACRO_RUNMULTIMACRODLG
     (HELP_ABOUT, 47000),           // IDM_ABOUT ("About Notepad++", rebranded)
-    (HELP_NPP_HOME, 47001),        // IDM_HOMESWEETHOME (notepad-plus-plus.org)
-    (HELP_HOMEPAGE, 47002),        // IDM_PROJECTPAGE ("Notepad++ Project Page", rebranded)
     // --- Commands added with the remaining Notepad++ features -----------
     (FILE_OPEN_FOLDER_AS_WS, 41022),
     (FILE_CONTAINING_FOLDER_AS_WS, 41025),
@@ -333,10 +331,6 @@ pub static CMD_TO_NPP: &[(isize, u32)] = &[
     (SETTINGS_UDL, 46250),
     (LANG_UDL_FOLDER, 46300),
     (MACRO_SAVE, 42025),
-    (HELP_CMDLINE, 47010),
-    (HELP_MANUAL, 47003),
-    (HELP_FORUM, 47004),
-    (HELP_DEBUG_INFO, 47012),
     (TOOL_HASH_BASE, 48501),
     (TOOL_HASH_BASE + 1, 48502),
     (TOOL_HASH_BASE + 2, 48503),
@@ -357,7 +351,7 @@ pub static WINDOWS_ONLY_LABELS: &[isize] = &[FILE_REVEAL_IN_FINDER, FILE_OPEN_FO
 
 /// Commands whose translated label says "Notepad++" where ours says
 /// "Rusty Notepad".
-static REBRANDED: &[isize] = &[HELP_ABOUT, HELP_HOMEPAGE];
+static REBRANDED: &[isize] = &[HELP_ABOUT];
 
 /// Commands without a Notepad++ menu command whose meaning matches another
 /// string of the translation file (Preferences / Find dialog, sub-menu names).

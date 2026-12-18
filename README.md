@@ -118,7 +118,7 @@ macOS conventions replace Notepad++'s Ctrl-based shortcuts where the two conflic
 
 ## Differences from Notepad++
 
-- **Plugins, Plugins Admin and the Run menu are not included.** Notepad++ plugins are Windows DLLs that can't load on macOS.
+- **Plugins, Plugins Admin, the Run menu and the Help menu are not included.** Notepad++ plugins are Windows DLLs that can't load on macOS. *About Rusty Notepad* is in the application menu.
 - Windows-only features have no equivalent: the system tray, Windows Explorer/cmd integration (replaced by Finder and Terminal), shell extensions, the updater and the DOS OEM code pages other than 866 (not available in `encoding_rs`).
 - Shortcuts follow macOS conventions (see above) and can be changed in the Shortcut Mapper.
 

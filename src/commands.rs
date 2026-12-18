@@ -572,8 +572,6 @@ impl App {
                 ),
             ),
             _ if (900..1000).contains(&id) => self.find_button(id),
-            HELP_HOMEPAGE => self.open_url("https://github.com/vunlc/rusty-notepad"),
-            HELP_NPP_HOME => self.open_url("https://notepad-plus-plus.org/"),
             _ => self.run_command_ext(id),
         }
         self.refresh_chrome();

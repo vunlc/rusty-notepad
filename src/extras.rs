@@ -463,10 +463,6 @@ impl App {
             }
 
             // ---------------- Help ----------------
-            HELP_CMDLINE => dialogs::info(mtm, "Command Line Arguments", crate::cmdline::HELP),
-            HELP_MANUAL => self.open_url("https://npp-user-manual.org/"),
-            HELP_FORUM => self.open_url("https://community.notepad-plus-plus.org/"),
-            HELP_DEBUG_INFO => self.debug_info(),
             _ if crate::cmd::is_panel_command(id) => self.panel_command(id),
             _ if (INCSEARCH_BASE..INCSEARCH_BASE + 20).contains(&id) => self.incremental_search_command(id),
             _ => {}
@@ -897,24 +893,6 @@ impl App {
         }
         if n > 0 && !note.is_empty() {
             dialogs::info(self.mtm, title, &format!("{n} file(s) imported.\n\n{note}"));
-        }
-    }
-
-    fn debug_info(&mut self) {
-        let os = std::process::Command::new("sw_vers").arg("-productVersion").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        let info = format!(
-            "Rusty Notepad v{} ({} build)\nBuilt from Notepad++ 8.9.9.1 sources\nScintilla {} / Lexilla {}\nPath: {}\nSettings: {}\nOS: macOS {} ({})",
-            env!("CARGO_PKG_VERSION"),
-            if cfg!(debug_assertions) { "debug" } else { "release" },
-            include_str!("../vendor/scintilla/version.txt").trim(),
-            include_str!("../vendor/lexilla/version.txt").trim(),
-            std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
-            crate::config::config_dir().display(),
-            os,
-            std::env::consts::ARCH
-        );
-        if dialogs::alert(self.mtm, "Debug Info", &info, &["Copy debug info into clipboard", "OK"], false) == 0 {
-            self.copy_to_clipboard(&info);
         }
     }
 
