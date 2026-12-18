@@ -22,6 +22,7 @@ mod search;
 mod selftest;
 mod styles;
 mod textops;
+mod udl;
 mod ui;
 
 use objc2::runtime::ProtocolObject;
