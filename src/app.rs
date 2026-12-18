@@ -218,7 +218,8 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
         let code = crate::selftest::run(&mut app, &dir);
         std::process::exit(code);
     }
-    let plugin_errors = crate::plugins_host::init(&app.sci, &app.other.sci, None);
+    let no_plugin = crate::cmdline::CmdLine::from_env().no_plugin;
+    let plugin_errors = if no_plugin { Vec::new() } else { crate::plugins_host::init(&app.sci, &app.other.sci, None) };
     app.build_dynamic_main_menus();
     app.startup();
     app.restore_panels();
@@ -336,6 +337,8 @@ pub struct App {
     pub incsearch: Option<crate::incsearch::IncSearchBar>,
     /// -notabbar on the command line.
     pub no_tabbar: bool,
+    /// -nosession / -multiInst: don't save the session at quit.
+    pub session_disabled: bool,
 }
 
 impl App {
@@ -454,6 +457,7 @@ impl App {
             udls: Vec::new(),
             incsearch: None,
             no_tabbar: false,
+            session_disabled: false,
         };
         app.init_editor();
         app.init_results_view();
@@ -1540,16 +1544,68 @@ impl App {
 
     fn startup(&mut self) {
         self.apply_theme_chrome();
-        let args: Vec<PathBuf> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn")).map(PathBuf::from).collect();
-        if self.settings.remember_session {
+        let cl = crate::cmdline::CmdLine::from_env();
+        if cl.help {
+            dialogs::info(self.mtm, "Command Line Arguments", crate::cmdline::HELP);
+        }
+        self.no_tabbar = cl.no_tabbar;
+        if cl.always_on_top {
+            self.set_always_on_top(true);
+        }
+        if cl.x.is_some() || cl.y.is_some() {
+            let f = self.window.frame();
+            let screen_h = self.window.screen().map(|s| s.frame().size.height).unwrap_or(f.size.height);
+            let x = cl.x.unwrap_or(f.origin.x);
+            // -y counts from the top of the screen, as on Windows.
+            let y = cl.y.map(|y| screen_h - y - f.size.height).unwrap_or(f.origin.y);
+            self.window.setFrameOrigin(NSPoint::new(x, y));
+        }
+        // A second instance started with -multiInst never touches the session.
+        if self.settings.remember_session && !cl.no_session && !cl.multi_inst {
             self.restore_session(&Session::load(), true);
+        } else {
+            self.session_disabled = cl.no_session || cl.multi_inst;
         }
         if self.docs.is_empty() {
             self.new_doc();
         }
-        if !args.is_empty() {
-            self.open_paths(&args);
+        let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) = cl.files.iter().cloned().partition(|p| p.is_dir());
+        for d in &dirs {
+            self.add_workspace_folder(d);
         }
+        if !files.is_empty() {
+            // Files that don't exist yet are created on save, as in Notepad++.
+            let (exist, missing): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|p| p.exists());
+            self.open_paths(&exist);
+            for m in missing {
+                self.new_doc();
+                let abs = if m.is_absolute() { m } else { std::env::current_dir().unwrap_or_default().join(m) };
+                let i = self.cur;
+                self.docs[i].path = Some(abs);
+            }
+            if let Some(l) = &cl.lang {
+                self.set_language(l);
+            }
+            if cl.read_only {
+                self.docs[self.cur].read_only = true;
+                self.sci.send(SCI_SETREADONLY, 1, 0);
+            }
+            let s = &self.sci;
+            let pos = if let Some(p) = cl.pos {
+                Some(p.min(s.length()))
+            } else if let Some(l) = cl.line {
+                let line = l.saturating_sub(1).min(s.line_count().saturating_sub(1));
+                let col = cl.column.unwrap_or(1).saturating_sub(1);
+                Some(s.send(SCI_FINDCOLUMN, line, col as isize) as usize)
+            } else {
+                None
+            };
+            if let Some(p) = pos {
+                s.goto_pos(p);
+                s.send(SCI_SCROLLCARET, 0, 0);
+            }
+        }
+        self.layout();
     }
 
     /// Restore a session. `trusted` is true only for the app's own
@@ -1814,7 +1870,11 @@ impl App {
 
     /// applicationShouldTerminate: true to quit.
     pub fn quit_requested(&mut self) -> bool {
-        let snapshot = self.settings.remember_session && self.settings.backup_unsaved;
+        let keep_session = self.settings.remember_session && !self.session_disabled;
+        let snapshot = keep_session && self.settings.backup_unsaved;
+        if !self.confirm_workspaces_at_quit() {
+            return false;
+        }
         if !snapshot {
             if !self.ask_save_dirty(false) {
                 return false;
@@ -1824,10 +1884,10 @@ impl App {
             }
         }
         crate::plugins_host::shutdown(self);
-        if self.settings.remember_session {
+        if keep_session {
             let session = self.build_session(snapshot);
             let _ = session.save();
-        } else {
+        } else if !self.session_disabled {
             let _ = Session::default().save();
         }
         self.save_settings();

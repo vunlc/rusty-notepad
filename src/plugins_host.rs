@@ -349,7 +349,7 @@ impl App {
                 None => -1,
             },
             NPPM_GETFULLPATHFROMBUFFERID => match self.doc_by_buffer(w).map(|d| d.full_name()) {
-                Some(n) => unsafe { plugins::answer_string_len(&n, usize::MAX, l) },
+                Some(n) => unsafe { plugins::answer_string_len(&n, plugins::UNSIZED_BUFFER_CAP, l) },
                 None => -1,
             },
             NPPM_GETBUFFERIDFROMPOS => self.pane_docs(l as u8).get(w).map(|d| d.sci_doc as isize).unwrap_or(0),
@@ -397,7 +397,7 @@ impl App {
             NPPM_GETLANGUAGENAME | NPPM_GETLANGUAGEDESC => {
                 let Some(li) = crate::lang_table::LANGS.get(w) else { return 0 };
                 let s = if msg == NPPM_GETLANGUAGENAME { li.short } else { li.long };
-                unsafe { plugins::answer_string_len(s, usize::MAX, l) }
+                unsafe { plugins::answer_string_len(s, plugins::UNSIZED_BUFFER_CAP, l) }
             }
             NPPM_GETEDITORDEFAULTFOREGROUNDCOLOR | NPPM_GETEDITORDEFAULTBACKGROUNDCOLOR => {
                 let st = if msg == NPPM_GETEDITORDEFAULTFOREGROUNDCOLOR { SCI_STYLEGETFORE } else { SCI_STYLEGETBACK };

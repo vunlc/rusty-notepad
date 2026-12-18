@@ -27,31 +27,95 @@ pub const RUN_VARS: [&str; 12] = [
     "CLIPBOARD_TEXT",
 ];
 
-/// Shell-quote-free expansion of `$(VAR)` and `$(SYS.NAME)` in `cmd`.
+/// Single-quote `v` for /bin/sh.
+pub fn sh_quote(v: &str) -> String {
+    format!("'{}'", v.replace('\'', "'\\''"))
+}
+
+/// Expand `$(VAR)` and `$(SYS.NAME)` in a /bin/sh command template. Every
+/// value is shell-quoted for the quoting context it appears in (bare, inside
+/// "…" or inside '…'), so file names or selected text can never inject
+/// shell syntax. Unknown variables are left as they are.
 pub fn expand_vars(cmd: &str, get: &dyn Fn(&str) -> Option<String>) -> String {
+    #[derive(PartialEq, Clone, Copy)]
+    enum Ctx {
+        Bare,
+        Double,
+        Single,
+    }
     let mut out = String::new();
-    let mut rest = cmd;
-    while let Some(i) = rest.find("$(") {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + 2..];
-        match after.find(')') {
-            Some(j) => {
-                let name = &after[..j];
+    let mut ctx = Ctx::Bare;
+    let mut i = 0;
+    let b = cmd.as_bytes();
+    while i < b.len() {
+        if cmd[i..].starts_with("$(") {
+            if let Some(j) = cmd[i + 2..].find(')') {
+                let name = &cmd[i + 2..i + 2 + j];
                 let val = if let Some(sys) = name.strip_prefix("SYS.") { std::env::var(sys).ok() } else { get(name) };
-                match val {
-                    Some(v) => out.push_str(&v),
-                    None => out.push_str(&rest[i..i + 3 + j]),
+                if let Some(v) = val {
+                    match ctx {
+                        Ctx::Bare => out.push_str(&sh_quote(&v)),
+                        // Close the quote, insert the quoted value, reopen.
+                        Ctx::Double => {
+                            out.push('"');
+                            out.push_str(&sh_quote(&v));
+                            out.push('"');
+                        }
+                        Ctx::Single => {
+                            out.push('\'');
+                            out.push_str(&sh_quote(&v));
+                            out.push('\'');
+                        }
+                    }
+                    i += 3 + j;
+                    continue;
                 }
-                rest = &after[j + 1..];
-            }
-            None => {
-                out.push_str(&rest[i..]);
-                rest = "";
             }
         }
+        let c = cmd[i..].chars().next().unwrap_or(' ');
+        match (ctx, c) {
+            (Ctx::Bare, '\\') | (Ctx::Double, '\\') => {
+                // Keep an escaped character as is.
+                out.push(c);
+                i += 1;
+                if let Some(n) = cmd[i..].chars().next() {
+                    out.push(n);
+                    i += n.len_utf8();
+                }
+                continue;
+            }
+            (Ctx::Bare, '"') => ctx = Ctx::Double,
+            (Ctx::Double, '"') => ctx = Ctx::Bare,
+            (Ctx::Bare, '\'') => ctx = Ctx::Single,
+            (Ctx::Single, '\'') => ctx = Ctx::Bare,
+            _ => {}
+        }
+        out.push(c);
+        i += c.len_utf8();
     }
-    out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(cmd: &str, val: &str) -> String {
+        let line = expand_vars(cmd, &|n| (n == "X").then(|| val.to_string()));
+        let out = std::process::Command::new("/bin/sh").arg("-c").arg(format!("printf %s {line}")).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    fn values_are_quoted_in_every_context() {
+        let evil = "a b'\"$(touch /nonexistent/x)`id`;$HOME\\";
+        assert_eq!(run("$(X)", evil), evil);
+        assert_eq!(run("\"$(X)\"", evil), evil);
+        assert_eq!(run("'$(X)'", evil), evil);
+        assert_eq!(run("\"pre/$(X)/post\"", evil), format!("pre/{evil}/post"));
+        assert_eq!(run("pre$(X)", "v"), "prev");
+        assert_eq!(expand_vars("$(UNKNOWN) x", &|_| None), "$(UNKNOWN) x");
+    }
 }
 
 impl App {

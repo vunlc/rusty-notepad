@@ -846,14 +846,20 @@ pub unsafe fn write_c_string(buf: *mut c_char, cap: usize, s: &str) -> bool {
 
 /// Answer an `NPPM_GETFULLCURRENTPATH`-style query (`RUNCOMMAND_USER + x`:
 /// wParam = buffer size, lParam = buffer): TRUE on success, FALSE if the
-/// buffer is too small. wParam 0 means "large enough" (Notepad++ compat).
+/// buffer is too small. wParam 0 means "unknown size": the copy is then
+/// limited to `UNSIZED_BUFFER_CAP` bytes (Notepad++ plugins use MAX_PATH
+/// buffers there), never unbounded.
 pub unsafe fn answer_string_bool(s: &str, w: usize, l: isize) -> isize {
     if l == 0 {
         return 0;
     }
-    let cap = if w == 0 { usize::MAX } else { w };
+    let cap = if w == 0 { UNSIZED_BUFFER_CAP } else { w };
     write_c_string(l as *mut c_char, cap, s) as isize
 }
+
+/// Largest copy into a plugin buffer whose size the message doesn't carry
+/// (Windows MAX_PATH, what Notepad++ plugins allocate for such queries).
+pub const UNSIZED_BUFFER_CAP: usize = 260;
 
 /// Answer a "call with NULL to get the length" query (`NPPM_GETPLUGINHOMEPATH`,
 /// `NPPM_GETNPPSETTINGSDIRPATH`, ...): returns the byte length, copies when

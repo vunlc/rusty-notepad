@@ -714,6 +714,8 @@ enum Platform { PF_UNKNOWN, PF_X86, PF_X64, PF_IA64, PF_ARM64 };
 
 	#define NPPM_GETFULLPATHFROMBUFFERID (NPPMSG + 58)
 	// int NPPM_GETFULLPATHFROMBUFFERID(UINT_PTR bufferID, char* fullFilePath)
+	// Rusty Notepad: call with fullFilePath = NULL to get the length first; at most
+	// 260 bytes (MAX_PATH, NUL included) are ever written, longer paths return 0.
 	// Get full path file name from a bufferID (the pointer of buffer).
 	// wParam[in]: bufferID
 	// lParam[out]: fullFilePath - User should call it with fullFilePath be NULL to get the number of char (not including the nul character),
