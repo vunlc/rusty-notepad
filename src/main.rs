@@ -5,6 +5,7 @@
 //! Cocoa backend) and re-implements the application layer in Rust.
 
 mod app;
+mod autocomplete;
 mod cmd;
 mod commands;
 mod config;
