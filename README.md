@@ -23,8 +23,19 @@ Notepad++ is built on the Scintilla editing component and is Windows-only. This 
 | Editing | Case conversions (UPPER, lower, Proper, Sentence, iNVERT, ranDOm), toggle/line/block comments, trim leading/trailing, EOL↔space, TAB↔space, indent/unindent, insert date/time, Column Editor (text or number sequence in dec/hex/oct/bin), word completion, multi-caret and column (⌥-drag) selection, auto-indent, optional auto-close of brackets, read-only mode |
 | Navigation | Go To line, go to/select matching brace, bookmarks (toggle, next/previous, cut/copy/remove bookmarked lines, remove unmarked, inverse), fold/unfold all, current level, or levels 1–8 |
 | View | Word wrap, show whitespace/EOL/all characters, zoom, line numbers / bookmark / fold / change-history margins, vertical edge, always on top, full screen, summary, toggle tab bar and status bar |
-| Macros | Record, play back, and run *N* times or until the end of the file. Scintilla actions and Edit-menu commands are both recorded |
-| Other | Detects files changed or deleted by other programs (asks to reload), Preferences dialog, dark theme switches the window to dark appearance |
+| Macros | Record, play back, run *N* times or until the end of the file, save named macros with shortcuts (Macro menu), delete/rename them. Scintilla actions and Edit-menu commands are both recorded |
+| Split view | Move or clone a document to the other view (also by dragging a tab), clones share one buffer, focus the other view, synchronized vertical/horizontal scrolling, zoom sync, draggable splitter; both views are saved in the session |
+| Docking panels | Function List (Notepad++'s `functionList/*.xml` parsers, class tree, sort, search), Document Map, Document List, Folder as Workspace, Project panels 1–3 (`.workspace` files), Clipboard History, Character Panel (ASCII codes, HTML entities) |
+| Auto-completion | Function and word completion from Notepad++'s `autoCompletion/*.xml` API files, function call tips with overloads, path completion, auto-close of HTML/XML tags, settings in Preferences |
+| User Defined Languages | Notepad++'s UDL format (`userDefineLangs/*.xml`, the bundled samples included), the User Defined Language dialog, import/export, detection by extension |
+| Plugins | Native `.dylib` plugins using Notepad++'s plugin interface (`setInfo`, `getFuncsArray`, `beNotified`, `messageProc`, `NPPM_*` messages, `NPPN_*` notifications, Scintilla handles). See [plugins/README.md](plugins/README.md) and the sample in `plugins/sample` |
+| Search extras | Incremental search bar, volatile find next/previous, change-history navigation, Find characters in range, Style one token, jump to styled tokens, copy styled text, paste to bookmarked lines |
+| Editing extras | Multi-select all/next (with case/whole-word variants), undo/skip a selection, Begin/End Select (also in column mode), Paste HTML/RTF, copy/cut/paste binary content, redact selection, sort by locale and length, read-only for all documents, the file system's locked attribute |
+| View extras | Post-It and Distraction Free modes, hide lines, non-printing and Unicode control characters, wrap symbol, right-to-left text, Monitoring (`tail -f`), view in browser, open in a new instance, pinned and coloured tabs, go to tab 1–9 |
+| Run / Tools | Run dialog with Notepad++'s variables (`$(FULL_CURRENT_PATH)`, `$(CURRENT_WORD)`, …; every value is shell-quoted), saved commands with shortcuts, MD5 / SHA-1 / SHA-256 / SHA-512 of text, files or the selection |
+| Settings | Preferences, Style Configurator, Shortcut Mapper, editable right-click menu (`contextMenu.xml`), import of plugins, themes and UDLs, menus in any of Notepad++'s ~90 languages (`nativeLang`) |
+| Printing | Print and Print Now, with syntax colours, line numbers and header/footer |
+| Other | Detects files changed or deleted by other programs (asks to reload), Window ▸ Windows… and Sort By, command-line options (`--help` lists them), dark theme switches the window to dark appearance |
 
 ## Build and run
 
@@ -47,7 +58,7 @@ cargo test                                          # unit tests (encodings, sea
 cargo run -- --selftest /tmp/rusty-notepad-selftest # end-to-end test driving the real editor
 ```
 
-The self-test starts the real application with a live Scintilla view and runs about 45 checks without user interaction. It covers line operations, find/replace and regex replacement, the results panel, bookmarks, encodings and saving, language detection and lexing, folding, comments, auto-indent, tab state, macros, session snapshot/restore and themes. It exits with a non-zero status if any check fails.
+The self-test starts the real application with a live Scintilla view and runs about 65 checks without user interaction. It covers line operations, find/replace and regex replacement, the results panel, bookmarks, encodings and saving, language detection and lexing, folding, comments, auto-indent, tab state, macros, session snapshot/restore, split view, docking panels, the Function List, incremental search, hashing, hidden lines, multi-selection and themes. It exits with a non-zero status if any check fails.
 
 ## Keyboard shortcuts
 
@@ -91,18 +102,38 @@ macOS conventions replace Notepad++'s Ctrl-based shortcuts where the two conflic
 | `Notepad_plus.rc` menus | `menu.rs` |
 | `Parameters.cpp` (`config.xml`, `session.xml`) | `config.rs` |
 | `ScintillaEditView::execute` | `sci.rs` (Scintilla direct-call function) |
+| `Notepad_plus::docGotoAnotherEditView`, `switchEditViewTo`, `DocTabView` ×2 | `views.rs` |
+| `WinControls/DockingWnd`, `DocumentMap`, `VerticalFileSwitcher`, `FileBrowser`, `ClipboardHistory`, `AnsiCharPanel` | `panels.rs` |
+| `WinControls/ProjectPanel` | `project.rs` |
+| `WinControls/FunctionList` | `functionlist.rs` (parser engine), `panels.rs` (panel) |
+| `ScintillaComponent/AutoCompletion.cpp`, `FunctionCallTip.cpp` | `autocomplete.rs`, `completion.rs` |
+| `ScintillaComponent/UserDefineDialog.cpp`, `Parameters.cpp` (UDL) | `udl.rs`, `udl_ui.rs` |
+| `localization.cpp` | `localization.rs` |
+| `PluginsManager.cpp`, `PluginInterface.h`, `Notepad_plus_msgs.h` | `plugins.rs`, `plugins_host.rs`, `plugins/include/RustyNotepadPlugin.h` |
+| `ScintillaComponent/Printer.cpp` | `printing.rs` |
+| `WinControls/ColourPicker/WordStyleDlg.cpp` | `style_config.rs` |
+| `WinControls/Grid/ShortcutMapper.cpp`, `ContextMenu.cpp` | `shortcuts.rs`, `context_menu.rs` |
+| `FindIncrementDlg`, `RunDlg`, `RunMacroDlg`, `WindowsDlg`, `CmdLineParams` | `incsearch.rs`, `tools.rs`, `cmdline.rs` |
+| Remaining Edit/Search/View/Tools commands (`NppCommands.cpp`) | `extras.rs` |
 
 `src/scintilla_consts.rs` and `src/lang_table.rs` are generated from `Scintilla.h`/`SciLexer.h` and from Notepad++'s `_langNameInfoArray`.
 
-## Not ported (yet)
+## Differences from Notepad++
 
-Plugins and Plugins Admin; the User Defined Language editor (`LexUser` is compiled but there is no UDL dialog); split/cloned views; Document Map; Function List; Folder as Workspace; Project panels; Clipboard History; Character Panel; printing; the Shortcut Mapper; the API-based function auto-completion and call tips; localisation; the Style Configurator dialog (themes can be chosen, not edited); incremental search; Run menu. DOS OEM code pages other than 866 aren't available in `encoding_rs`.
+- **Plugins** are macOS `.dylib` files built against `plugins/include/RustyNotepadPlugin.h`, which keeps Notepad++'s entry points and message numbers. Existing Windows plugin DLLs can't be loaded, and **Plugins Admin** (the online plugin list of Windows DLLs) has no counterpart; **Settings ▸ Import ▸ Import Plugin(s)** and **Plugins ▸ Open Plugins Folder** install plugins by hand.
+- Plugin notifications are delivered right after the event, not during it, so `NPPN_FILEBEFORESAVE` arrives once the save has completed.
+- Windows-only features have no equivalent: the system tray, Windows Explorer/cmd integration (replaced by Finder and Terminal), shell extensions, the updater and the DOS OEM code pages other than 866 (not available in `encoding_rs`).
+- Shortcuts follow macOS conventions (see above) and can be changed in the Shortcut Mapper.
 
 ## Vendored code
 
 - `vendor/scintilla`: Scintilla 5.6.9 from Notepad++ 8.9.9.1 (`include`, `src`, `cocoa`), unmodified.
 - `vendor/lexilla`: Lexilla 5.5.5 from Notepad++ 8.9.9.1, including Notepad++'s own `LexSearchResult.cxx` and `LexUser.cxx`. The only change is in `LexUser.cxx`, which drops the unused `#include <windows.h>` and adds a portable `_itoa`.
-- `resources/`: `langs.model.xml`, `stylers.model.xml` and the theme files from Notepad++.
+- `resources/`: `langs.model.xml`, `stylers.model.xml`, the themes, `functionList`, `autoCompletion`, `nativeLang`, `userDefineLangs`, `contextMenu.xml` and the icon, all from Notepad++.
+
+## Icon and trademarks
+
+The application icon is Notepad++'s icon, taken from the Notepad++ source tree. "Notepad++" and its logo belong to Don Ho; Rusty Notepad is an independent port and is not affiliated with or endorsed by the Notepad++ project.
 
 ## License
 
