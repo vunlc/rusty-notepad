@@ -215,7 +215,10 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
     if let Some(dir) = crate::selftest::selftest_dir() {
         // Non-interactive end-to-end test: never touches the user's session.
         app.settings = Settings::default();
+        // Independent of the theme saved in the user's settings.
+        app.theme = crate::styles::Theme::default_theme();
         app.apply_theme_chrome();
+        app.apply_styles();
         let code = crate::selftest::run(&mut app, &dir);
         std::process::exit(code);
     }
