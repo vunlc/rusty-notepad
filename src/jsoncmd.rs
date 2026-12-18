@@ -459,10 +459,7 @@ impl App {
 }
 
 fn read_text(p: &Path) -> Option<String> {
-    if crate::markdown::is_network_path(p) {
-        return None;
-    }
-    std::fs::read_to_string(p).ok()
+    std::fs::read_to_string(crate::markdown::safe_local_path(p)?).ok()
 }
 
 /// A `$schema` value that names a local file (relative to the document, an
@@ -479,5 +476,5 @@ fn local_schema_path(s: &str, base: Option<&Path>) -> Option<PathBuf> {
     } else {
         base?.join(s)
     };
-    (p.is_file() && !crate::markdown::is_network_path(&p)).then_some(p)
+    crate::markdown::safe_local_path(&p).filter(|p| p.is_file())
 }

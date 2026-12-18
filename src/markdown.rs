@@ -186,9 +186,13 @@ fn resolve_path(rel: &str, base: &Path) -> PathBuf {
     let decoded = percent_decode(rel);
     let p = Path::new(&decoded);
     let joined = if p.is_absolute() { p.to_path_buf() } else { base.join(p) };
-    // Normalize "." and ".." without touching the file system.
+    normalize(&joined)
+}
+
+/// Resolve "." and ".." without touching the file system.
+pub fn normalize(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
-    for c in joined.components() {
+    for c in p.components() {
         match c {
             std::path::Component::ParentDir => {
                 out.pop();
@@ -198,6 +202,19 @@ fn resolve_path(rel: &str, base: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// The canonical form of a local file path that is safe to touch, or None.
+/// The path is first normalized and checked without any file system call
+/// (so `/tmp/../net/host` is caught before macOS would mount it), then
+/// resolved through symlinks and checked again.
+pub fn safe_local_path(p: &Path) -> Option<PathBuf> {
+    let norm = normalize(p);
+    if !norm.is_absolute() || is_network_path(&norm) {
+        return None;
+    }
+    let canon = std::fs::canonicalize(&norm).ok()?;
+    (!is_network_path(&canon)).then_some(canon)
 }
 
 /// A local image (relative path or file:// URL) becomes a data: URI; remote
@@ -226,15 +243,9 @@ fn image_src(value: &str, base: Option<&Path>) -> Option<String> {
         resolve_path(rel, base)
     };
     let mime = image_mime(&path)?;
-    // Checked before any file system call: touching these mounts makes
-    // macOS contact other machines (and blocks the UI while it does).
-    if is_network_path(&path) {
-        return None;
-    }
-    let real = std::fs::canonicalize(&path).ok()?;
-    if is_network_path(&real) {
-        return None;
-    }
+    // Touching auto-mounted network paths makes macOS contact other
+    // machines (and blocks the UI while it does).
+    let real = safe_local_path(&path)?;
     let meta = std::fs::metadata(&real).ok()?;
     if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES {
         return None;

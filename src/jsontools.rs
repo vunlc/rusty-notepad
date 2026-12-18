@@ -722,7 +722,65 @@ fn yaml_error(text: &str, e: &yaml_rust2::ScanError) -> ParseError {
     error_at(text, off, e.info().to_string())
 }
 
+/// Most values a YAML text may expand to through aliases.
+const MAX_YAML_NODES: u64 = 1_000_000;
+
+/// Before loading (which expands every alias into a copy), refuse input
+/// that would expand to too many values ("billion laughs") or nest deeper
+/// than the converters' recursion can handle.
+fn yaml_guard(text: &str) -> Result<(), ParseError> {
+    struct Guard {
+        /// (anchor id, node count when the container started)
+        stack: Vec<(usize, u64)>,
+        sizes: HashMap<usize, u64>,
+        count: u64,
+        max_depth: usize,
+        too_deep_at: Option<usize>,
+    }
+    impl MarkedEventReceiver for Guard {
+        fn on_event(&mut self, ev: Event, mark: Marker) {
+            match ev {
+                Event::Scalar(_, _, anchor, _) => {
+                    self.count = self.count.saturating_add(1);
+                    if anchor > 0 {
+                        self.sizes.insert(anchor, 1);
+                    }
+                }
+                Event::Alias(id) => {
+                    self.count = self.count.saturating_add(*self.sizes.get(&id).unwrap_or(&1));
+                }
+                Event::SequenceStart(anchor, _) | Event::MappingStart(anchor, _) => {
+                    self.count = self.count.saturating_add(1);
+                    self.stack.push((anchor, self.count));
+                    self.max_depth = self.max_depth.max(self.stack.len());
+                    if self.stack.len() > MAX_DEPTH && self.too_deep_at.is_none() {
+                        self.too_deep_at = Some(mark.index());
+                    }
+                }
+                Event::SequenceEnd | Event::MappingEnd => {
+                    if let Some((anchor, start)) = self.stack.pop() {
+                        if anchor > 0 {
+                            self.sizes.insert(anchor, self.count - start + 1);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut g = Guard { stack: Vec::new(), sizes: HashMap::new(), count: 0, max_depth: 0, too_deep_at: None };
+    Parser::new_from_str(text).load(&mut g, true).map_err(|e| yaml_error(text, &e))?;
+    if let Some(at) = g.too_deep_at {
+        return Err(error_at(text, char_to_byte(text, at), format!("nesting deeper than {MAX_DEPTH} levels")));
+    }
+    if g.count > MAX_YAML_NODES {
+        return Err(error_at(text, 0, format!("the aliases expand to more than {MAX_YAML_NODES} values; refusing to load")));
+    }
+    Ok(())
+}
+
 pub fn load_yaml(text: &str) -> Result<Vec<Yaml>, ParseError> {
+    yaml_guard(text)?;
     YamlLoader::load_from_str(text).map_err(|e| yaml_error(text, &e))
 }
 
@@ -1182,10 +1240,10 @@ impl boon::UrlLoader for LocalLoader {
         let Some(path) = crate::markdown::path_from_file_url(url) else {
             return Err(format!("{url}: only local schema files can be loaded").into());
         };
-        if crate::markdown::is_network_path(&path) {
-            return Err(format!("{}: network locations are not loaded", path.display()).into());
-        }
-        let text = std::fs::read_to_string(&path)?;
+        let Some(real) = crate::markdown::safe_local_path(&path) else {
+            return Err(format!("{}: not found, or a network location (not loaded)", path.display()).into());
+        };
+        let text = std::fs::read_to_string(&real)?;
         schema_value(&text, &path).map_err(|e| e.into())
     }
 }
@@ -1367,6 +1425,26 @@ mod tests {
         assert_eq!(jsonpath_string(&p), "$.server.name");
         assert!(yaml_has_comments("a: 1 # note\n") && !yaml_has_comments("a: '#1'\n"));
         assert_eq!(describe_yaml("a: 1\n---\n- x\n").unwrap(), "2 documents; the first root is a mapping with 1 key.");
+    }
+
+    #[test]
+    fn yaml_bombs_and_depth_are_refused() {
+        let mut bomb = String::from("a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n");
+        for i in 1..9 {
+            bomb.push_str(&format!("a{i}: &a{i} [*a{p}, *a{p}, *a{p}, *a{p}, *a{p}, *a{p}, *a{p}, *a{p}, *a{p}, *a{p}]\n", p = i - 1));
+        }
+        let e = load_yaml(&bomb).unwrap_err();
+        assert!(e.msg.contains("expand"), "{e}");
+        let deep = "[".repeat(600) + &"]".repeat(600);
+        let e = load_yaml(&deep).unwrap_err();
+        assert!(e.msg.contains("nesting") || e.msg.contains("recursion"), "{e}");
+        let block: String = (0..600).map(|i| format!("{}- \n", "  ".repeat(i))).collect();
+        let e = load_yaml(&block).unwrap_err();
+        assert!(e.msg.contains("nesting") || e.msg.contains("recursion"), "{e}");
+        // Ordinary aliases are fine.
+        assert!(load_yaml("a: &x {k: 1}\nb: *x\nc: *x\n").is_ok());
+        // Paths with .. can't reach network mounts.
+        assert_eq!(crate::markdown::safe_local_path(Path::new("/tmp/../net/somehost/x.json")), None);
     }
 
     #[test]
