@@ -67,7 +67,7 @@ impl TextEncoding {
         }
     }
 
-    fn bom(&self) -> &'static [u8] {
+    pub fn bom(&self) -> &'static [u8] {
         match self {
             TextEncoding::Utf8Bom => &[0xEF, 0xBB, 0xBF],
             TextEncoding::Utf16LeBom => &[0xFF, 0xFE],
@@ -81,11 +81,16 @@ impl TextEncoding {
 #[derive(Debug)]
 pub struct Decoded {
     pub text: String,
+    /// Used by the tests (files are loaded with `decode_stream`).
+    #[allow(dead_code)]
     pub encoding: TextEncoding,
     /// True when some bytes could not be represented and were replaced.
     #[allow(dead_code)]
     pub had_errors: bool,
 }
+
+/// Bytes of a non-UTF-8 file given to the charset detector.
+const DETECT_SAMPLE: usize = 4 << 20;
 
 /// Port of `Utf8_16_Read::determineEncoding` + the uchardet fallback.
 pub fn detect_encoding(bytes: &[u8]) -> TextEncoding {
@@ -101,11 +106,30 @@ pub fn detect_encoding(bytes: &[u8]) -> TextEncoding {
     if let Some(e) = guess_utf16_without_bom(bytes) {
         return e;
     }
-    if std::str::from_utf8(bytes).is_ok() {
-        return TextEncoding::Utf8;
-    }
+    let bad_at = match std::str::from_utf8(bytes) {
+        Ok(_) => return TextEncoding::Utf8,
+        Err(e) => e.valid_up_to(),
+    };
+    guess_legacy(bytes, bad_at, &bytes[bad_at..])
+}
+
+/// The charset detector's verdict for a file that isn't valid UTF-8, from
+/// the start of the file (`head`) and the stretch where UTF-8 first fails
+/// (`bad`, which starts at file offset `bad_at`). chardetng over a whole
+/// 500 MB file takes seconds; these two samples are what decide between
+/// UTF-8 and the legacy code pages.
+fn guess_legacy(head: &[u8], bad_at: usize, bad: &[u8]) -> TextEncoding {
     let mut det = chardetng::EncodingDetector::new();
-    det.feed(bytes, true);
+    let head = &head[..head.len().min(DETECT_SAMPLE)];
+    if bad_at + DETECT_SAMPLE / 4 <= head.len() {
+        det.feed(head, true);
+    } else {
+        det.feed(head, false);
+        // From where the head sample ends, or where UTF-8 fails if later.
+        let skip = head.len().saturating_sub(bad_at).min(bad.len());
+        let tail = &bad[skip..bad.len().min(skip + DETECT_SAMPLE / 4)];
+        det.feed(tail, true);
+    }
     let enc = det.guess(None, true);
     if enc == encoding_rs::UTF_8 {
         TextEncoding::Utf8
@@ -143,7 +167,9 @@ fn guess_utf16_without_bom(bytes: &[u8]) -> Option<TextEncoding> {
     None
 }
 
-/// Decode with automatic detection.
+/// Decode with automatic detection (the reference `decode_stream` is
+/// tested against).
+#[cfg(test)]
 pub fn decode(bytes: &[u8]) -> Decoded {
     let enc = detect_encoding(bytes);
     decode_as(bytes, enc)
@@ -173,6 +199,129 @@ pub fn decode_as(bytes: &[u8], enc: TextEncoding) -> Decoded {
         }
     };
     Decoded { text, encoding: enc, had_errors }
+}
+
+/// Read a file's bytes from `r`, detect the encoding unless `enc` is given,
+/// and hand the decoded UTF-8 text to `sink` a few megabytes at a time: a
+/// large file is never held in memory, neither raw nor decoded. Detection
+/// follows `detect_encoding`; when the file turns out not to be UTF-8
+/// part-way through, `reset` is called (drop what the sink received) and
+/// the file is decoded again from the start in the detected encoding.
+pub fn decode_stream<R: std::io::Read + std::io::Seek>(
+    r: &mut R,
+    enc: Option<TextEncoding>,
+    mut reset: impl FnMut(),
+    mut sink: impl FnMut(&str),
+) -> std::io::Result<TextEncoding> {
+    use std::io::SeekFrom;
+    const CHUNK: usize = 4 << 20;
+    let head = read_up_to(r, CHUNK)?;
+    let detected = enc.or_else(|| {
+        if head.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            Some(TextEncoding::Utf8Bom)
+        } else if head.starts_with(&[0xFF, 0xFE]) {
+            Some(TextEncoding::Utf16LeBom)
+        } else if head.starts_with(&[0xFE, 0xFF]) {
+            Some(TextEncoding::Utf16BeBom)
+        } else {
+            guess_utf16_without_bom(&head)
+        }
+    });
+    if let Some(enc) = detected {
+        r.seek(SeekFrom::Start(0))?;
+        stream_decode(r, enc, &mut sink)?;
+        return Ok(enc);
+    }
+    // Try UTF-8, passing valid text through as it is read.
+    let mut eof = head.len() < CHUNK;
+    let mut buf = head.clone();
+    let mut offset = 0usize; // file offset of buf[0]
+    loop {
+        match std::str::from_utf8(&buf) {
+            Ok(text) => {
+                sink(text);
+                if eof {
+                    return Ok(TextEncoding::Utf8);
+                }
+                offset += buf.len();
+                buf = read_up_to(r, CHUNK)?;
+                eof = buf.len() < CHUNK;
+            }
+            Err(e) if e.error_len().is_none() && !eof => {
+                // A character cut by the chunk boundary: carry it over.
+                let valid = e.valid_up_to();
+                sink(unsafe { std::str::from_utf8_unchecked(&buf[..valid]) });
+                offset += valid;
+                let more = read_up_to(r, CHUNK)?;
+                eof = more.len() < CHUNK;
+                buf = [&buf[valid..], &more[..]].concat();
+            }
+            Err(e) => {
+                // Not UTF-8 (an invalid sequence, or one cut by the end).
+                let valid = e.valid_up_to();
+                let enc = guess_legacy(&head, offset + valid, &buf[valid..]);
+                reset();
+                r.seek(SeekFrom::Start(0))?;
+                stream_decode(r, enc, &mut sink)?;
+                return Ok(enc);
+            }
+        }
+    }
+}
+
+/// Read until `n` bytes or the end of the input.
+fn read_up_to(r: &mut impl std::io::Read, n: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut v = Vec::with_capacity(n);
+    r.take(n as u64).read_to_end(&mut v)?;
+    Ok(v)
+}
+
+/// Decode the whole input as `enc` (BOM stripped) into `sink`.
+fn stream_decode(r: &mut impl std::io::Read, enc: TextEncoding, sink: &mut impl FnMut(&str)) -> std::io::Result<()> {
+    const CHUNK: usize = 4 << 20;
+    let (bom, encoding): (&[u8], &'static Encoding) = match enc {
+        TextEncoding::Utf8 | TextEncoding::Utf8Bom => (&[0xEF, 0xBB, 0xBF], encoding_rs::UTF_8),
+        TextEncoding::Utf16LeBom => (&[0xFF, 0xFE], encoding_rs::UTF_16LE),
+        TextEncoding::Utf16BeBom => (&[0xFE, 0xFF], encoding_rs::UTF_16BE),
+        TextEncoding::Legacy(e) => (&[], e),
+    };
+    let mut decoder = encoding.new_decoder_without_bom_handling();
+    let mut out = String::with_capacity(CHUNK + 16);
+    let mut first = true;
+    loop {
+        let chunk = read_up_to(r, CHUNK)?;
+        let last = chunk.len() < CHUNK;
+        let mut input = &chunk[..];
+        if first {
+            input = input.strip_prefix(bom).unwrap_or(input);
+            first = false;
+        }
+        loop {
+            let (result, read, _) = decoder.decode_to_string(input, &mut out, last);
+            input = &input[read..];
+            if !out.is_empty() {
+                sink(&out);
+                out.clear();
+            }
+            if matches!(result, encoding_rs::CoderResult::InputEmpty) {
+                break;
+            }
+        }
+        if last {
+            return Ok(());
+        }
+    }
+}
+
+/// `detect_eol` on raw bytes (the document's first line ending).
+pub fn detect_eol_bytes(b: &[u8]) -> Option<Eol> {
+    let i = b.iter().position(|&c| c == b'\r' || c == b'\n')?;
+    Some(match b[i] {
+        b'\n' => Eol::Lf,
+        _ if b.get(i + 1) == Some(&b'\n') => Eol::CrLf,
+        _ => Eol::Cr,
+    })
 }
 
 fn strip_prefix<'a>(bytes: &'a [u8], prefix: &[u8]) -> &'a [u8] {
@@ -207,6 +356,60 @@ pub fn encode(text: &str, enc: TextEncoding) -> (Vec<u8>, bool) {
             (out, unmappable)
         }
     }
+}
+
+/// Would `encode(text, enc)` have to replace characters? Encodes into a
+/// small scratch buffer, stopping at the first one.
+pub fn has_unmappable(text: &str, enc: TextEncoding) -> bool {
+    let TextEncoding::Legacy(e) = enc else { return false };
+    let mut encoder = e.output_encoding().new_encoder();
+    let mut scratch = vec![0u8; 1 << 16];
+    let mut rest = text;
+    loop {
+        let (result, read, _, unmappable) = encoder.encode_from_utf8(rest, &mut scratch, true);
+        if unmappable {
+            return true;
+        }
+        rest = &rest[read..];
+        if matches!(result, encoding_rs::CoderResult::InputEmpty) {
+            return false;
+        }
+    }
+}
+
+/// `encode(text, enc)` written to `w` a piece at a time (same bytes,
+/// without building them in memory).
+pub fn write_encoded(w: &mut impl std::io::Write, text: &str, enc: TextEncoding) -> std::io::Result<()> {
+    w.write_all(enc.bom())?;
+    let mut buf: Vec<u8> = Vec::with_capacity(1 << 16);
+    match enc {
+        TextEncoding::Utf8 | TextEncoding::Utf8Bom => w.write_all(text.as_bytes())?,
+        TextEncoding::Utf16LeBom | TextEncoding::Utf16BeBom => {
+            let le = enc == TextEncoding::Utf16LeBom;
+            for u in text.encode_utf16() {
+                buf.extend_from_slice(&if le { u.to_le_bytes() } else { u.to_be_bytes() });
+                if buf.len() >= 1 << 16 {
+                    w.write_all(&buf)?;
+                    buf.clear();
+                }
+            }
+            w.write_all(&buf)?;
+        }
+        TextEncoding::Legacy(e) => {
+            let mut encoder = e.output_encoding().new_encoder();
+            buf.resize(1 << 16, 0);
+            let mut rest = text;
+            loop {
+                let (result, read, written, _) = encoder.encode_from_utf8(rest, &mut buf, true);
+                w.write_all(&buf[..written])?;
+                rest = &rest[read..];
+                if matches!(result, encoding_rs::CoderResult::InputEmpty) {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Character set groups offered in Encoding ▸ Character sets, as in the
@@ -291,6 +494,7 @@ impl Eol {
 
 /// Detect the EOL format from the first line ending found
 /// (same rule as Notepad++ `FileManager::getEOLFormatForm`).
+#[cfg(test)]
 pub fn detect_eol(text: &str) -> Option<Eol> {
     let b = text.as_bytes();
     for i in 0..b.len() {
@@ -317,6 +521,90 @@ pub fn looks_binary(bytes: &[u8], enc: TextEncoding) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn streamed(bytes: &[u8], enc: Option<TextEncoding>) -> (String, TextEncoding) {
+        let mut out = String::new();
+        let mut cur = std::io::Cursor::new(bytes);
+        let out_ref = std::cell::RefCell::new(&mut out);
+        let enc = decode_stream(&mut cur, enc, || out_ref.borrow_mut().clear(), |s| out_ref.borrow_mut().push_str(s)).unwrap();
+        (out, enc)
+    }
+
+    #[test]
+    fn decode_stream_matches_decode() {
+        let chunk = 4 << 20;
+        // A multi-byte character cut by the chunk boundary.
+        let mut cut = "a".repeat(chunk - 1);
+        cut.push_str("é€ end\r\n");
+        // Valid UTF-8 for more than a chunk, then a Windows-1251 byte.
+        let mut late = "b".repeat(chunk + 100).into_bytes();
+        late.extend(encoding_rs::WINDOWS_1251.encode("Привет, как дела? Всё хорошо.").0.iter());
+        // Exactly one chunk; empty; truncated character at the end.
+        let exact = "c".repeat(chunk).into_bytes();
+        let mut truncated = "d".repeat(chunk + 5).into_bytes();
+        truncated.push(0xC3);
+        let cases: Vec<Vec<u8>> = vec![
+            cut.as_bytes().to_vec(),
+            [&[0xEF, 0xBB, 0xBF][..], cut.as_bytes()].concat(),
+            encode(&cut, TextEncoding::Utf16LeBom).0,
+            encode(&cut, TextEncoding::Utf16BeBom).0,
+            "x".encode_utf16().chain("hello world, utf-16 without a bom".encode_utf16()).flat_map(|u| u.to_le_bytes()).collect(),
+            late,
+            exact,
+            truncated,
+            Vec::new(),
+            b"caf\xE9 cr\xE8me".to_vec(),
+        ];
+        for bytes in cases {
+            let want = decode(&bytes);
+            let (got, enc) = streamed(&bytes, None);
+            assert_eq!(enc, want.encoding, "{} bytes", bytes.len());
+            assert!(got == want.text, "{} bytes, {:?}: text differs", bytes.len(), enc);
+            // Given encoding.
+            let (got, enc2) = streamed(&bytes, Some(want.encoding));
+            assert_eq!(enc2, want.encoding);
+            assert!(got == decode_as(&bytes, want.encoding).text);
+        }
+    }
+
+    #[test]
+    fn write_encoded_matches_encode() {
+        let texts = ["plain", "café crème — 日本語 ☃ \u{1F600}", &"é".repeat(100_000)];
+        let encs = [
+            TextEncoding::Utf8,
+            TextEncoding::Utf8Bom,
+            TextEncoding::Utf16LeBom,
+            TextEncoding::Utf16BeBom,
+            TextEncoding::Legacy(encoding_rs::WINDOWS_1252),
+            TextEncoding::Legacy(encoding_rs::SHIFT_JIS),
+            TextEncoding::Legacy(encoding_rs::ISO_2022_JP),
+        ];
+        for text in texts {
+            for enc in encs {
+                let (want, lossy) = encode(text, enc);
+                let mut got = Vec::new();
+                write_encoded(&mut got, text, enc).unwrap();
+                assert!(got == want, "{enc:?} {:?}", &text[..text.len().min(20)]);
+                assert_eq!(has_unmappable(text, enc), lossy, "{enc:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn eol_from_bytes() {
+        assert_eq!(detect_eol_bytes(b"a\r\nb"), Some(Eol::CrLf));
+        assert_eq!(detect_eol_bytes(b"a\rb"), Some(Eol::Cr));
+        assert_eq!(detect_eol_bytes(b"a\nb\r\n"), Some(Eol::Lf));
+        assert_eq!(detect_eol_bytes(b"abc"), None);
+    }
+
+    #[test]
+    fn detection_samples_where_utf8_fails() {
+        // Plain ASCII for longer than the sample, then Windows-1251 text.
+        let mut bytes = b"x".repeat(DETECT_SAMPLE * 2);
+        bytes.extend(encoding_rs::WINDOWS_1251.encode("Привет, как дела? Всё хорошо, спасибо.").0.iter());
+        assert_eq!(detect_encoding(&bytes), TextEncoding::Legacy(encoding_rs::WINDOWS_1251));
+    }
 
     #[test]
     fn utf8_bom_round_trip() {

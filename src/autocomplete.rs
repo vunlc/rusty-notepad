@@ -1045,8 +1045,8 @@ impl AutoCompleter {
             {
                 let exclude = sci.text_range(start, end);
                 let match_case = !ignore_case || (self.api.is_none() && self.lang == "normal");
-                let doc = sci.text();
-                words = collect_document_words(doc.as_bytes(), &begin, Some(&exclude), match_case);
+                let doc = sci.range_bytes(0, sci.length());
+                words = collect_document_words(doc, &begin, Some(&exclude), match_case);
                 if let Some(api) = &self.api {
                     let mut seen = HashSet::new();
                     words = words

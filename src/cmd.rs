@@ -274,6 +274,9 @@ pub const VIEW_SYNC_H: isize = 1251;
 pub const VIEW_RTL: isize = 1252;
 pub const VIEW_LTR: isize = 1253;
 pub const VIEW_MONITOR: isize = 1254;
+/// View ▸ Hex Editor, and its insert/overwrite mode.
+pub const VIEW_HEX: isize = 1260;
+pub const HEX_INSERT_MODE: isize = 1261;
 
 pub const SETTINGS_STYLE_CONFIG: isize = 602;
 pub const SETTINGS_SHORTCUT_MAPPER: isize = 603;

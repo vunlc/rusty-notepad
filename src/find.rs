@@ -452,7 +452,7 @@ impl App {
     pub fn find_next(&mut self, forward: bool) -> bool {
         let (pat, _, opts, _) = self.current_query();
         let Some(m) = self.matcher(&pat, &opts) else { return false };
-        let text = self.sci.text();
+        let text = self.sci.text_cow();
         let (ss, se) = self.sci.selection();
         let len = text.len();
         let mut wrapped = false;
@@ -511,7 +511,7 @@ impl App {
     pub(crate) fn count(&mut self) {
         let (pat, _, opts, _) = self.current_query();
         let Some(m) = self.matcher(&pat, &opts) else { return };
-        let text = self.sci.text();
+        let text = self.sci.text_cow();
         let (a, b) = self.search_range(&opts);
         let n = m.iter(&text, a, b).count();
         let scope = if opts.in_selection { "in selection" } else { "in entire file" };
@@ -525,11 +525,12 @@ impl App {
             self.report("Replace: Cannot replace text. The current document is read only.", StatusKind::NotFound);
             return;
         }
-        let text = self.sci.text();
+        let text = self.sci.text_cow();
         let (ss, se) = self.sci.selection();
         if se >= ss && m.matches_exactly(&text, ss, se) && !(ss == se && pat.is_empty()) {
             let hit = Match { start: ss, end: se };
             let new = m.expand(&text, hit, &rep);
+            drop(text); // borrowed from Scintilla: released before editing
             self.sci.replace_range(ss, se, &new);
             if back {
                 self.sci.set_sel(ss, ss);
@@ -555,9 +556,10 @@ impl App {
             }
             return 0;
         }
-        let text = self.sci.text();
+        let text = self.sci.text_cow();
         let (a, b) = self.search_range(&opts);
         let (edits, n) = m.replace_all(&text, a, b, &rep);
+        drop(text); // borrowed from Scintilla: released before editing
         if n > 0 {
             let s = &self.sci;
             s.call(SCI_BEGINUNDOACTION);
@@ -577,6 +579,9 @@ impl App {
         let cur = self.cur;
         let mut total = 0;
         for i in 0..self.docs.len() {
+            if self.docs[i].hex.is_some() {
+                continue; // bytes, not text
+            }
             self.switch_to(i);
             total += self.replace_all_current(false);
         }
@@ -589,7 +594,7 @@ impl App {
         let Some(m) = self.matcher(&pat, &opts) else { return };
         let (bookmark, purge) = self.find.as_ref().map(|f| (on(&f.bookmark_line), on(&f.purge))).unwrap_or((false, false));
         let s = &self.sci;
-        let text = s.text();
+        let text = s.text_cow();
         if purge {
             s.send(SCI_SETINDICATORCURRENT, INDIC_FOUND, 0);
             s.send(SCI_INDICATORCLEARRANGE, 0, text.len() as isize);
@@ -646,8 +651,11 @@ impl App {
         if all_docs {
             let cur = self.cur;
             for i in 0..self.docs.len() {
+                if self.docs[i].hex.is_some() {
+                    continue;
+                }
                 self.switch_to(i);
-                let text = self.sci.text();
+                let text = self.sci.text_cow();
                 let hits = Self::collect_hits(&m, &text, 0, text.len());
                 if !hits.is_empty() {
                     let d = &self.docs[i];
@@ -656,7 +664,7 @@ impl App {
             }
             self.switch_to(cur);
         } else {
-            let text = self.sci.text();
+            let text = self.sci.text_cow();
             let (a, b) = self.search_range(&opts);
             let hits = Self::collect_hits(&m, &text, a, b);
             let d = self.current_doc();
@@ -709,7 +717,7 @@ impl App {
             if let Some(i) = self.find_doc_by_path(&p) {
                 let cur = self.cur;
                 self.switch_to(i);
-                let text = self.sci.text();
+                let text = self.sci.text_cow();
                 let hits = Self::collect_hits(&m, &text, 0, text.len());
                 if replace && !hits.is_empty() {
                     replaced_total += self.replace_all_current(false);

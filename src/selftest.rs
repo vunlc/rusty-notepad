@@ -174,6 +174,12 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     json_yaml_checks(app, &mut t);
     xml_checks(app, &mut t);
 
+    // --- large files ---------------------------------------------------------
+    large_file_checks(app, &mut t, dir);
+
+    // --- hex editor ------------------------------------------------------------
+    hex_checks(app, &mut t, dir);
+
     // --- tabs keep their own text and state ------------------------------
     let a = dir.join("a.txt");
     let b = dir.join("b.txt");
@@ -422,6 +428,187 @@ fn lexer_name(app: &App) -> String {
 
 /// View ▸ Fold All / Unfold All / Collapse / Uncollapse on a Markdown
 /// document (user defined language lexer).
+/// Large file restriction, streamed loading and saving, snapshots that
+/// skip unchanged documents.
+fn large_file_checks(app: &mut App, t: &mut T, dir: &Path) {
+    let saved = (app.settings.large_file_restriction, app.settings.large_file_size_mb, app.settings.word_wrap);
+    app.settings.large_file_restriction = true;
+    app.settings.large_file_size_mb = 1;
+    app.settings.word_wrap = true;
+
+    // A 2 MB JSON file (CRLF) opens under the restriction.
+    let big = dir.join("large.json");
+    let mut body = String::from("[\r\n");
+    while body.len() < 2 << 20 {
+        body.push_str("  {\"id\": 1, \"name\": \"café\"},\r\n");
+    }
+    body.push_str("  {}\r\n]\r\n");
+    std::fs::write(&big, &body).unwrap();
+    match app.open_file(&big) {
+        Ok(i) => {
+            let d = &app.docs[i];
+            t.check("large file opened under the restriction", d.large_file, || "not large".into());
+            t.check("large file: not lexed as JSON", lexer_name(app) != "json" && app.current_doc().lang == "normal", || lexer_name(app));
+            t.check("large file: no word wrap", app.sci.call(SCI_GETWRAPMODE) == 0, || app.sci.call(SCI_GETWRAPMODE).to_string());
+            t.check("large file: text and EOL", app.sci.length() == body.len() && app.current_doc().eol == Eol::CrLf, || {
+                format!("{} vs {} {:?}", app.sci.length(), body.len(), app.current_doc().eol)
+            });
+            t.check("large file: no Function List parse", app.function_entries().is_none(), || "parsed".into());
+            let n = app.sci.line_count();
+            app.sci.goto_pos(app.sci.line_start(n / 2));
+            app.sci.replace_sel("x");
+            app.sci.call(SCI_UNDO);
+            t.check("large file: saves byte-identical", app.save_doc(i) && std::fs::read(&big).ok().as_deref() == Some(body.as_bytes()), || "differs".into());
+
+            // Session snapshot: written once, then skipped while the text
+            // doesn't change, rewritten after an edit.
+            app.sci.goto_pos(0);
+            app.sci.replace_sel("y");
+            let snap = |app: &mut App| {
+                let s = app.build_session(true);
+                s.files.iter().find(|f| f.path.as_deref() == Some(&*big.to_string_lossy())).and_then(|f| f.backup.clone()).map(PathBuf::from)
+            };
+            let first = snap(app);
+            let ok = first.as_ref().is_some_and(|b| std::fs::read(b).map(|x| x.len()).unwrap_or(0) == body.len() + 1);
+            t.check("snapshot of a modified large file", ok, || format!("{first:?}"));
+            if let Some(b) = &first {
+                std::fs::write(b, "marker").unwrap();
+                let again = snap(app);
+                t.check("unchanged document: snapshot not rewritten", std::fs::read_to_string(b).ok().as_deref() == Some("marker") && again.as_ref() == Some(b), || {
+                    "rewritten".into()
+                });
+                app.sci.replace_sel("z");
+                snap(app);
+                t.check("edited document: snapshot rewritten", std::fs::read(b).map(|x| x.len()).unwrap_or(0) == body.len() + 2, || "stale".into());
+            }
+            app.sci.call(SCI_UNDO);
+            app.sci.call(SCI_UNDO);
+            let i = app.find_doc_by_path(&big).unwrap_or(app.cur);
+            app.close_doc_silently(i);
+        }
+        Err(e) => t.check("open large file", false, || e),
+    }
+    app.settings.large_file_size_mb = 1000;
+
+    // Over 4 MB of ASCII, then Windows-1252: the streamed load starts as
+    // UTF-8 and has to start again in the detected code page.
+    let legacy = dir.join("legacy-late.txt");
+    let mut bytes = b"plain ascii line\n".repeat((5 << 20) / 17);
+    bytes.extend_from_slice(&encoding_rs::WINDOWS_1252.encode("café crème brûlée à la carte\n").0.repeat(20));
+    std::fs::write(&legacy, &bytes).unwrap();
+    match app.open_file(&legacy) {
+        Ok(i) => {
+            let enc = app.current_doc().encoding;
+            let want = "café crème brûlée à la carte\n";
+            let tail = app.sci.text_range(app.sci.length() - want.len(), app.sci.length());
+            t.check("late non-UTF-8 bytes: code page detected", enc == TextEncoding::Legacy(encoding_rs::WINDOWS_1252) && tail == want, || {
+                format!("{enc:?} {tail:?}")
+            });
+            t.check("legacy file not opened as large", !app.docs[i].large_file, || "large".into());
+            let copy = dir.join("legacy-copy.txt");
+            t.check("legacy file saves byte-identical", app.write_doc(i, &copy).is_ok() && std::fs::read(&copy).ok() == Some(bytes.clone()), || "differs".into());
+            app.close_doc_silently(i);
+        }
+        Err(e) => t.check("open legacy file", false, || e),
+    }
+    (app.settings.large_file_restriction, app.settings.large_file_size_mb, app.settings.word_wrap) = saved;
+    app.apply_view_settings();
+}
+
+/// View ▸ Hex Editor: binary files, editing and saving bytes, switching a
+/// text document to hex and back, session snapshots of unsaved bytes.
+fn hex_checks(app: &mut App, t: &mut T, dir: &Path) {
+    let bin = dir.join("data.bin");
+    let original: Vec<u8> = (0..=255u8).cycle().take(4096).collect();
+    std::fs::write(&bin, &original).unwrap();
+    let i = match app.open_file(&bin) {
+        Ok(i) => i,
+        Err(e) => return t.check("open binary file", false, || e),
+    };
+    let h = app.docs[i].hex.clone();
+    t.check("binary file opens in the hex editor", h.is_some() && !app.docs[i].text_loaded && app.sci.length() == 0, || {
+        format!("hex {} text {}", h.is_some(), app.sci.length())
+    });
+    let Some(h) = h else { return };
+    t.check("hex view shown instead of the text", !app.hex_view.isHidden() && app.sci.view.isHidden(), || "views".into());
+    t.check("text commands are off in hex", app.hex_command(EDIT_UPPER) && crate::hexcmd::hex_refuses(EDIT_SORT_LEX_ASC), || "allowed".into());
+
+    // Overwrite two digits, save: the file changes in that byte only.
+    {
+        let mut d = h.borrow_mut();
+        d.move_to(0x10, false);
+        d.type_nibble(0xA);
+        d.type_nibble(0xB);
+    }
+    t.check("hex edit marks the document modified", app.is_dirty(i), || "clean".into());
+    let mut want = original.clone();
+    want[0x10] = 0xAB;
+    let saved = app.save_doc(i);
+    t.check("hex save writes the bytes exactly", saved && std::fs::read(&bin).ok() == Some(want.clone()) && !app.is_dirty(i), || {
+        format!("saved {saved} dirty {}", app.is_dirty(i))
+    });
+    h.borrow_mut().undo();
+    t.check("undo after save: modified again", app.is_dirty(i) && h.borrow().bytes == original, || "state".into());
+    app.reload_current(false, None);
+    t.check("reload in hex reads the file's bytes", h.borrow().bytes == want && !app.is_dirty(i), || "reloaded".into());
+
+    // Find bytes (wrapping) and the status bar.
+    h.borrow_mut().last_search = vec![0xFE, 0xFF, 0x00];
+    h.borrow_mut().move_to(0, false);
+    app.hex_command(SEARCH_FIND_NEXT);
+    t.check("find bytes selects the match", h.borrow().selection() == (0xFE, 0x101), || format!("{:?}", h.borrow().selection()));
+    app.update_status();
+    let pos = app.status.pos.stringValue().to_string();
+    t.check("status bar shows the selection in bytes", pos.contains("0xFE") && pos.contains("3 bytes"), || pos);
+
+    // Unsaved bytes survive a session snapshot and restore.
+    h.borrow_mut().move_to(0, false);
+    h.borrow_mut().type_byte(b'Z');
+    let session = app.build_session(true);
+    let rec = session.files.iter().find(|f| f.path.as_deref() == Some(&*bin.to_string_lossy())).cloned();
+    t.check("session records the hex document and its bytes", rec.as_ref().is_some_and(|f| f.hex && f.backup.is_some()), || format!("{rec:?}"));
+    let i = app.find_doc_by_path(&bin).unwrap_or(app.cur);
+    app.close_doc_silently(i);
+    if let Some(rec) = rec {
+        let one = crate::config::Session { files: vec![rec], ..Default::default() };
+        app.restore_session(&one, true);
+    }
+    let restored = app.find_doc_by_path(&bin).and_then(|i| {
+        app.switch_to(i);
+        app.docs[i].hex.clone().map(|h| (h.borrow().bytes.first().copied(), app.is_dirty(i)))
+    });
+    t.check("restored hex document has its unsaved bytes", restored == Some((Some(b'Z'), true)), || format!("{restored:?}"));
+    if let Some(i) = app.find_doc_by_path(&bin) {
+        app.close_doc_silently(i);
+    }
+
+    // A UTF-8 text file: to hex (the file's bytes, caret kept), edit a
+    // byte, back to text.
+    let txt = dir.join("hex-text.txt");
+    std::fs::write(&txt, "héllo\n").unwrap();
+    if let Ok(i) = app.open_file(&txt) {
+        app.sci.goto_pos(3); // after "hé"
+        app.run_command(VIEW_HEX);
+        let h = app.docs[i].hex.clone();
+        let ok = h.as_ref().is_some_and(|h| h.borrow().bytes == "héllo\n".as_bytes() && h.borrow().cursor == 3);
+        t.check("text document to hex: file bytes, same caret", ok, || format!("{:?}", h.as_ref().map(|h| (h.borrow().bytes.clone(), h.borrow().cursor))));
+        if let Some(h) = h {
+            let mut d = h.borrow_mut();
+            d.move_to(0, false);
+            d.type_nibble(0x4);
+            d.type_nibble(0x8);
+        }
+        app.run_command(VIEW_HEX);
+        t.check("back to text shows the edited bytes", app.docs[i].hex.is_none() && app.sci.text() == "Héllo\n" && app.is_dirty(i), || {
+            format!("{:?} dirty {}", app.sci.text(), app.is_dirty(i))
+        });
+        t.check("text view shown again", app.hex_view.isHidden() && !app.sci.view.isHidden(), || "views".into());
+        let saved = app.save_doc(i);
+        t.check("saved as text", saved && std::fs::read_to_string(&txt).ok().as_deref() == Some("Héllo\n"), || "differs".into());
+        app.close_doc_silently(i);
+    }
+}
+
 fn markdown_fold_checks(app: &mut App, t: &mut T, dir: &Path) {
     let md = dir.join("fold.md");
     let body = "# Title\n\nintro\n\n## Part one\n\ntext\n\n```rust\nfn a() {\n}\n```\n\n## Part two\n\n- item\n  - nested\n\n> quote\n";

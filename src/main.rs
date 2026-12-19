@@ -20,6 +20,9 @@ mod incsearch;
 mod jsoncmd;
 mod jsontools;
 mod functionlist;
+mod hexcmd;
+mod hexedit;
+mod hexview;
 mod lang_table;
 mod langs;
 mod localization;
@@ -27,6 +30,7 @@ mod markdown;
 mod mdpreview;
 mod menu;
 mod npc;
+mod perftest;
 mod panels;
 mod printing;
 mod project;
@@ -53,6 +57,12 @@ use objc2_app_kit::NSApplication;
 use objc2_foundation::MainThreadMarker;
 
 fn main() {
+    // Single-threaded here: keep the self test and the perf test away from
+    // the user's settings, session and snapshots (building a session
+    // deletes snapshot files it doesn't know).
+    if let Some(dir) = selftest::selftest_dir().or_else(|| perftest::perftest_args().map(|(_, d)| d)) {
+        std::env::set_var("RUSTY_NOTEPAD_CONFIG_DIR", dir.join("config"));
+    }
     let mtm = MainThreadMarker::new().expect("must run on the main thread");
     let app = NSApplication::sharedApplication(mtm);
     let delegate = ui::AppDelegate::new(mtm);

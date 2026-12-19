@@ -79,6 +79,7 @@ impl App {
     pub(crate) fn swap_raw(&mut self) {
         std::mem::swap(&mut self.sci, &mut self.other.sci);
         std::mem::swap(&mut self.tabbar, &mut self.other.tabbar);
+        std::mem::swap(&mut self.hex_view, &mut self.other.hex_view);
         std::mem::swap(&mut self.docs, &mut self.other.docs);
         std::mem::swap(&mut self.cur, &mut self.other.cur);
         self.active_pane ^= 1;
@@ -180,6 +181,10 @@ impl App {
                 tab_color: d.tab_color,
                 udl: d.udl.clone(),
                 monitoring: false,
+                large_file: d.large_file,
+                snapshot_gen: d.snapshot_gen,
+                hex: d.hex.clone(),
+                text_loaded: d.text_loaded,
             }
         } else {
             let mut d = self.docs.remove(self.cur);
@@ -230,6 +235,10 @@ impl App {
             tab_color: o.tab_color,
             udl: o.udl.clone(),
             monitoring: false,
+            large_file: o.large_file,
+            snapshot_gen: o.snapshot_gen,
+            hex: o.hex.clone(),
+            text_loaded: o.text_loaded,
         };
         self.docs.push(d);
         self.docs.len() - 1

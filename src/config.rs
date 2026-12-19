@@ -89,6 +89,13 @@ pub struct Settings {
     pub style_overrides: std::collections::BTreeMap<String, crate::style_config::StyleOverrides>,
     // --- Misc
     pub multi_instance: bool,
+    // --- Performance (Notepad++ Preferences ▸ Performance)
+    /// Open files from `large_file_size_mb` on without syntax highlighting,
+    /// word wrap and the other per-keystroke work (Doc::large_file).
+    pub large_file_restriction: bool,
+    pub large_file_size_mb: u64,
+    /// Open binary files (a NUL byte near the start) in the hex editor.
+    pub hex_open_binary: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -162,6 +169,9 @@ impl Default for Settings {
             print_footer_parts: [String::new(), "$(CURRENT_PRINTING_PAGE)".into(), String::new()],
             style_overrides: Default::default(),
             multi_instance: false,
+            large_file_restriction: true,
+            large_file_size_mb: 200,
+            hex_open_binary: true,
         }
     }
 }
@@ -186,6 +196,8 @@ pub struct SessionFile {
     pub read_only: bool,
     pub pinned: bool,
     pub tab_color: Option<u8>,
+    /// Shown in the hex editor; `backup` then holds the unsaved bytes.
+    pub hex: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -201,6 +213,10 @@ pub struct Session {
 }
 
 pub fn config_dir() -> PathBuf {
+    // The perf test runs with its own settings folder (set in main).
+    if let Some(d) = std::env::var_os("RUSTY_NOTEPAD_CONFIG_DIR") {
+        return PathBuf::from(d);
+    }
     let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
     base.join("Rusty Notepad")
 }

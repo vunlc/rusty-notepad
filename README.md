@@ -14,6 +14,8 @@ Notepad++ is built on the Scintilla editing component and is Windows-only. This 
 |------|------------|
 | Documents | Tabs with modified/read-only indicators, drag to reorder, middle-click to close, right-click menu, drop files onto the tab bar, *new 1…n* untitled documents, recent files, reopen closed file, rename, move to Trash, reveal in Finder |
 | Session | Remembers open files, caret, scroll position, language, encoding and bookmarks. Unsaved changes are snapshotted (on quit and every 30 s) and restored on the next launch, like Notepad++'s *session snapshot & periodic backup*. Load/save session files |
+| Hex editor | Binary files (NUL bytes in the first 8 KB, and not UTF-16 text) open in a hex editor; **View ▸ Hex Editor** (⌥⇧⌘H) switches any document between text and hex. Offset, hex and text columns (Tab moves between them), overwrite or insert mode (**View ▸ Hex Editor Insert Mode**), typing hex digits or characters, Delete/Backspace, cut, copy and paste (as hex digits or text), undo and redo, mouse selection. **Find** searches for bytes (`DE AD BE EF`) or quoted text, **Go to** takes an offset (`0x1F0`, `496`, `+16`). The status bar shows the offset, the byte's value and the selection length. Saving writes the bytes exactly; unsaved bytes survive a restart like text does. Turn off **Preferences ▸ Open binary files in the hex editor** to open them as text |
+| Large files | Files of hundreds of megabytes open in well under a second and stay responsive while editing: the file is read and decoded straight into the editor a few megabytes at a time (about 600 MB of memory for a 520 MB log), unchanged documents are not rewritten by the session snapshot, and search, saving and the status bar work on the editor's buffer without copying it. From 200 MB (**Settings ▸ Preferences ▸ Large file restriction**) a file opens like under Notepad++'s large file restriction: without syntax highlighting, word wrap, brace matching, word completion, Function List or Markdown preview, and with 64-bit positions (files over 2 GB) |
 | Encodings | Detects the BOM, UTF-16 without a BOM, UTF-8 and legacy code pages. *Encode in* (reinterpret) and *Convert to* ANSI, UTF-8, UTF-8-BOM, UTF-16 LE/BE BOM and about 35 character sets. Warns before saving characters that can't be represented |
 | EOL | Detected per file and shown in the status bar. Convert between Windows (CR LF), Unix (LF) and Macintosh (CR) |
 | Languages | Every language in Notepad++'s language menu. Detected by extension, well-known file names, shebang and first line |
@@ -59,9 +61,12 @@ Settings, the session and unsaved-document snapshots are stored in `~/Library/Ap
 ```sh
 cargo test                                          # unit tests (encodings, search, line ops, languages, themes, …)
 cargo run -- --selftest /tmp/rusty-notepad-selftest # end-to-end test driving the real editor
+cargo run --release -- --perftest big.log /tmp/perf   # time opening, editing, searching and saving a large file
 ```
 
-The self-test starts the real application with a live Scintilla view and runs about 85 checks without user interaction. It covers line operations, find/replace and regex replacement, the results panel, bookmarks, encodings and saving, language detection and lexing, folding, comments, auto-indent, tab state, macros, session snapshot/restore, split view, docking panels, the Function List, incremental search, hashing, hidden lines, multi-selection, User Defined Languages, shortcut overrides, the right-click menu, style overrides and themes. It exits with a non-zero status if any check fails.
+The self-test starts the real application with a live Scintilla view and runs about 140 checks without user interaction. It covers line operations, find/replace and regex replacement, the results panel, bookmarks, encodings and saving, language detection and lexing, folding, comments, auto-indent, tab state, macros, session snapshot/restore, split view, docking panels, the Function List, incremental search, hashing, hidden lines, multi-selection, User Defined Languages, shortcut overrides, the right-click menu, style overrides and themes. It exits with a non-zero status if any check fails. Both tests use their own settings folder inside the given directory, never the user's.
+
+The perf test opens the given file in the real editor and prints the time and memory of each step (open, paint, page down, typing, select all, find, word wrap, panels, snapshot, save, close).
 
 ## Keyboard shortcuts
 

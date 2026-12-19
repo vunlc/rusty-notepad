@@ -248,9 +248,13 @@ impl App {
         }
         let (key, html) = match self.docs.get(self.cur) {
             None => (None, message_html("No document.")),
+            Some(d) if d.large_file => (
+                Some((d.id, false)),
+                message_html("This document is too large to preview (Preferences ▸ Large file restriction)."),
+            ),
             Some(d) if markdown::is_markdown(d.path.as_deref(), d.udl.as_deref()) => {
                 let base: Option<PathBuf> = d.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf));
-                (Some((d.id, true)), markdown::render(&self.sci.text(), base.as_deref()))
+                (Some((d.id, true)), markdown::render(&self.sci.text_cow(), base.as_deref()))
             }
             Some(d) => (
                 Some((d.id, false)),

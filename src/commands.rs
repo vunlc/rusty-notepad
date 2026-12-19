@@ -17,7 +17,13 @@ use std::path::PathBuf;
 impl App {
     pub fn run_command(&mut self, id: isize) {
         let mtm = self.mtm;
+        // A document in the hex editor: Find / Go To work on its bytes,
+        // text commands don't apply.
+        if self.hex_command(id) {
+            return;
+        }
         match id {
+            VIEW_HEX => self.toggle_hex(),
             // ---------------- File ----------------
             FILE_NEW => {
                 self.new_doc();

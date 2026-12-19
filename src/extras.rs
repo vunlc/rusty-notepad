@@ -888,8 +888,11 @@ impl App {
             static PARSERS: crate::functionlist::FunctionParsers = crate::functionlist::FunctionParsers::load();
         }
         let d = self.current_doc();
+        if d.large_file {
+            return None;
+        }
         let (udl, lang) = (d.udl.clone(), d.lang.clone());
-        let text = self.sci.text();
+        let text = self.sci.text_cow();
         let entries = PARSERS.with(|p| match &udl {
             Some(u) => p.parse_udl(u, &text),
             None => p.parse(&lang, &text),

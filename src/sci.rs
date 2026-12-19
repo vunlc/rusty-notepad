@@ -47,6 +47,21 @@ pub struct SCNotification {
     pub character_source: i32,
 }
 
+thread_local! {
+    /// Scintilla's direct function (the same for every view).
+    static DIRECT_FN: std::cell::Cell<Option<SciDirectFn>> = const { std::cell::Cell::new(None) };
+}
+
+/// Document pointer shown by the view that sent a notification
+/// (`SCNotification::hwnd_from` is the view's direct pointer on Cocoa).
+pub fn doc_pointer_of(hwnd_from: *mut c_void) -> Option<isize> {
+    let f = DIRECT_FN.with(|d| d.get())?;
+    if hwnd_from.is_null() {
+        return None;
+    }
+    Some(unsafe { f(hwnd_from as isize, SCI_GETDOCPOINTER as u32, 0, 0) })
+}
+
 #[derive(Clone)]
 pub struct Sci {
     pub view: Retained<NSView>,
@@ -64,6 +79,7 @@ impl Sci {
             let func: isize = msg_send![&*view, message: SCI_GETDIRECTFUNCTION as u32, wParam: 0usize, lParam: 0isize];
             let ptr: isize = msg_send![&*view, message: SCI_GETDIRECTPOINTER as u32, wParam: 0usize, lParam: 0isize];
             let func: SciDirectFn = std::mem::transmute::<isize, SciDirectFn>(func);
+            DIRECT_FN.with(|d| d.set(Some(func)));
             Sci { view, func, ptr }
         }
     }
@@ -105,43 +121,63 @@ impl Sci {
         self.text_range(0, self.length())
     }
 
+    /// Bytes `start..end` of the document, borrowed from Scintilla's buffer.
+    ///
+    /// Uses SCI_GETRANGEPOINTER, which only moves the gap of the gap buffer
+    /// when it lies inside the range (SCI_GETCHARACTERPOINTER always moves
+    /// it to the end: a memmove of everything after the caret, hundreds of
+    /// megabytes in a large file). The slice is valid until the document is
+    /// next modified: don't change the text while holding it.
+    pub fn range_bytes(&self, start: usize, end: usize) -> &[u8] {
+        let len = self.length();
+        let end = end.min(len);
+        let start = start.min(end);
+        if end == start {
+            return &[];
+        }
+        let p = self.send(SCI_GETRANGEPOINTER, start, (end - start) as isize) as *const u8;
+        if p.is_null() {
+            return &[];
+        }
+        unsafe { std::slice::from_raw_parts(p, end - start) }
+    }
+
+    /// The whole document as UTF-8 text without copying it when it is
+    /// valid (the usual case); same lifetime rule as `range_bytes`.
+    pub fn text_cow(&self) -> std::borrow::Cow<'_, str> {
+        String::from_utf8_lossy(self.range_bytes(0, self.length()))
+    }
+
     pub fn text_range(&self, start: usize, end: usize) -> String {
         if end <= start {
             return String::new();
         }
-        // SCI_GETCHARACTERPOINTER gives direct access to the gap-buffer
-        // contents (contiguous after the call); copy what we need.
-        let p = self.call(SCI_GETCHARACTERPOINTER) as *const u8;
-        if p.is_null() {
-            return String::new();
-        }
-        let len = self.length();
-        let end = end.min(len);
-        let start = start.min(end);
-        let bytes = unsafe { std::slice::from_raw_parts(p.add(start), end - start) };
-        String::from_utf8_lossy(bytes).into_owned()
+        String::from_utf8_lossy(self.range_bytes(start, end)).into_owned()
     }
 
     /// Raw bytes of a range (may contain NULs and invalid UTF-8).
     pub fn text_bytes(&self, start: usize, end: usize) -> Vec<u8> {
-        let len = self.length();
-        let end = end.min(len);
-        if end <= start {
-            return Vec::new();
-        }
-        let p = self.call(SCI_GETCHARACTERPOINTER) as *const u8;
-        if p.is_null() {
-            return Vec::new();
-        }
-        unsafe { std::slice::from_raw_parts(p.add(start), end - start) }.to_vec()
+        self.range_bytes(start, end).to_vec()
+    }
+
+    /// Number of characters in `start..end` (SCI_COUNTCHARACTERS walks the
+    /// document one character at a time: about a second for 500 MB; this
+    /// counts UTF-8 lead bytes, which vectorizes).
+    pub fn count_chars(&self, start: usize, end: usize) -> usize {
+        count_utf8_chars(self.range_bytes(start, end))
     }
 
     /// Replace the whole document text (handles embedded NUL bytes).
     pub fn set_text(&self, text: &str) {
+        self.set_text_bytes(text.as_bytes());
+    }
+
+    /// `set_text` with raw bytes (kept as they are, even if not UTF-8).
+    pub fn set_text_bytes(&self, bytes: &[u8]) {
         self.call(SCI_CLEARALL);
-        if !text.is_empty() {
-            self.send(SCI_ALLOCATE, text.len() + 1024, 0);
-            self.send_bytes(SCI_APPENDTEXT, text.as_bytes());
+        if !bytes.is_empty() {
+            self.send(SCI_ALLOCATE, bytes.len() + 1024, 0);
+            self.send_bytes(SCI_APPENDTEXT, bytes);
         }
     }
 
@@ -266,6 +302,12 @@ impl Sci {
             }
         }
     }
+}
+
+/// Characters in UTF-8 bytes: every byte that isn't a continuation byte
+/// (10xxxxxx). Invalid sequences count byte by byte, as Scintilla does.
+pub fn count_utf8_chars(b: &[u8]) -> usize {
+    b.iter().filter(|&&c| (c as i8) >= -0x40).count()
 }
 
 fn cstring(s: &str) -> CString {

@@ -22,6 +22,7 @@ use objc2_app_kit::{
     NSTextField, NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSRect, NSSize, NSString, NSTimer, NSURL};
+use std::collections::HashMap;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -48,6 +49,8 @@ pub fn indic_mark_style(n: usize) -> usize {
 const TABBAR_H: f64 = 30.0;
 pub const SPLITTER_W: f64 = 5.0;
 const STATUS_H: f64 = 22.0;
+/// Documents up to this size are lexed completely when their language is set.
+const COLOURISE_ALL_MAX: usize = 4 << 20;
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct ViewState {
@@ -86,6 +89,18 @@ pub struct Doc {
     pub udl: Option<String>,
     /// View ▸ Monitoring (tail -f).
     pub monitoring: bool,
+    /// Opened under the large file restriction (Notepad++ 8.4+, Preferences
+    /// ▸ Performance): no syntax highlighting (the Scintilla document has no
+    /// style bytes), no word wrap, brace matching, word completion,
+    /// Function List or Markdown preview.
+    pub large_file: bool,
+    /// `doc_generation` of the text last written as a session snapshot.
+    pub snapshot_gen: Option<u64>,
+    /// Shown in the hex editor (View ▸ Hex Editor): the bytes being edited.
+    pub hex: Option<crate::hexview::SharedHex>,
+    /// The Scintilla document holds the file's text. False for a binary
+    /// file opened straight into the hex editor.
+    pub text_loaded: bool,
 }
 
 impl Doc {
@@ -133,6 +148,16 @@ thread_local! {
     pub static DELEGATE: OnceCell<Retained<AppDelegate>> = const { OnceCell::new() };
     pub static PENDING_OPEN: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
     pub static MACRO: RefCell<MacroState> = RefCell::new(MacroState::default());
+    /// Text changes per Scintilla document (insertions and deletions seen in
+    /// the editor views), so the session snapshot can skip documents whose
+    /// text hasn't changed since they were last written.
+    static DOC_GEN: RefCell<HashMap<isize, u64>> = RefCell::new(HashMap::new());
+}
+
+/// Generation of a Scintilla document's text: changes whenever text is
+/// inserted or deleted in it.
+pub fn doc_generation(sci_doc: isize) -> u64 {
+    DOC_GEN.with(|g| g.borrow().get(&sci_doc).copied().unwrap_or(0))
 }
 
 const PENDING_CHROME: u32 = 1;
@@ -170,6 +195,13 @@ fn flush_pending() {
                 }
             }
         });
+    }
+}
+
+/// The hex editor view changed the caret, selection or bytes.
+pub fn hex_view_changed(modified: bool) {
+    if with_app(|a| a.hex_changed(modified)).is_none() {
+        mark_pending(PENDING_CHROME | PENDING_UI);
     }
 }
 
@@ -220,6 +252,11 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
         let code = crate::selftest::run(&mut app, &dir);
         std::process::exit(code);
     }
+    if let Some((file, dir)) = crate::perftest::perftest_args() {
+        app.settings = Settings::default();
+        let code = crate::perftest::run(&mut app, &file, &dir);
+        std::process::exit(code);
+    }
     app.build_dynamic_main_menus();
     if app.settings.ui_language != "english" {
         app.apply_ui_language();
@@ -247,6 +284,16 @@ pub fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
 }
 
 pub fn on_sci_notification(which: u8, n: &SCNotification) {
+    if n.code as i64 == SCN_MODIFIED {
+        // Counted here, not in App: our own edits notify while App is
+        // borrowed.
+        if (which == 0 || which == 2) && n.modification_type as i64 & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT) != 0 {
+            if let Some(doc) = sci::doc_pointer_of(n.hwnd_from) {
+                DOC_GEN.with(|g| *g.borrow_mut().entry(doc).or_insert(0) += 1);
+            }
+        }
+        return;
+    }
     // Macro recording must work regardless of App borrow state.
     if (which == 0 || which == 2) && n.code as i64 == SCN_MACRORECORD {
         MACRO.with(|m| {
@@ -287,6 +334,7 @@ pub struct StatusBar {
 /// `App::docs` and `App::cur`; switching views swaps the two.
 pub struct Pane {
     pub sci: Sci,
+    pub hex_view: Retained<crate::hexview::HexView>,
     pub tabbar: Retained<TabBarView>,
     pub docs: Vec<Doc>,
     pub cur: usize,
@@ -296,6 +344,9 @@ pub struct App {
     pub mtm: MainThreadMarker,
     pub window: Retained<NSWindow>,
     pub sci: Sci,
+    /// Hex editor of the active view, shown instead of `sci` for a document
+    /// in hex mode.
+    pub hex_view: Retained<crate::hexview::HexView>,
     /// The other view (empty `docs` = not split).
     pub other: Pane,
     /// Which view is active: 0 = main (left), 1 = second (right).
@@ -340,6 +391,10 @@ pub struct App {
     pub last_data_path: String,
     pub last_xml_schema: Option<PathBuf>,
     pub last_xpath: String,
+    /// Last SCI_BRACEMATCH: (document, brace position, text generation) →
+    /// match. Matching the outermost bracket of a big file scans all of it,
+    /// and UI updates also come for scrolling.
+    last_brace: Option<((isize, usize, u64), isize)>,
 }
 
 impl App {
@@ -387,6 +442,12 @@ impl App {
         sci2.set_delegate(d2.as_ref());
         content.addSubview(&sci.view);
         content.addSubview(&sci2.view);
+        let hex1 = crate::hexview::HexView::new(mtm);
+        let hex2 = crate::hexview::HexView::new(mtm);
+        for h in [&hex1, &hex2] {
+            content.addSubview(h);
+            h.setHidden(true);
+        }
         content.addSubview(&results.view);
         results.view.setHidden(true);
         sci2.view.setHidden(true);
@@ -424,7 +485,8 @@ impl App {
             mtm,
             window,
             sci,
-            other: Pane { sci: sci2, tabbar: tabbar2, docs: Vec::new(), cur: 0 },
+            hex_view: hex1,
+            other: Pane { sci: sci2, hex_view: hex2, tabbar: tabbar2, docs: Vec::new(), cur: 0 },
             active_pane: 0,
             sync_v: false,
             sync_h: false,
@@ -462,6 +524,7 @@ impl App {
             last_data_path: String::new(),
             last_xml_schema: None,
             last_xpath: String::new(),
+            last_brace: None,
         };
         app.init_editor();
         app.init_results_view();
@@ -504,19 +567,29 @@ impl App {
             (ed_w, ed_x + ed_w)
         };
         let right_w = (ed_x + ed_w - right_x).max(0.0);
-        let (p0_sci, p0_tab, p1_sci, p1_tab) = if self.active_pane == 0 {
-            (&self.sci.view, &self.tabbar, &self.other.sci.view, &self.other.tabbar)
+        // Each view shows its hex editor instead of Scintilla when its
+        // document is in hex mode.
+        let act_hex = self.docs.get(self.cur).is_some_and(|d| d.hex.is_some());
+        let oth_hex = self.other.docs.get(self.other.cur).is_some_and(|d| d.hex.is_some());
+        let (p0_sci, p0_hex, p0_tab, p1_sci, p1_hex, p1_tab, p0_is_hex, p1_is_hex) = if self.active_pane == 0 {
+            (&self.sci.view, &self.hex_view, &self.tabbar, &self.other.sci.view, &self.other.hex_view, &self.other.tabbar, act_hex, oth_hex)
         } else {
-            (&self.other.sci.view, &self.other.tabbar, &self.sci.view, &self.tabbar)
+            (&self.other.sci.view, &self.other.hex_view, &self.other.tabbar, &self.sci.view, &self.hex_view, &self.tabbar, oth_hex, act_hex)
         };
-        p0_sci.setFrame(NSRect::new(NSPoint::new(ed_x, ed_y), NSSize::new(left_w, ed_h)));
+        let f0 = NSRect::new(NSPoint::new(ed_x, ed_y), NSSize::new(left_w, ed_h));
+        p0_sci.setFrame(f0);
+        p0_hex.setFrame(f0);
         p0_tab.setFrame(NSRect::new(NSPoint::new(ed_x, h - tab_h), NSSize::new(left_w, tab_h)));
-        p0_sci.setHidden(false);
+        p0_sci.setHidden(p0_is_hex);
+        p0_hex.setHidden(!p0_is_hex);
         p0_tab.setHidden(!show_tabs);
-        p1_sci.setHidden(!split);
+        p1_sci.setHidden(!split || p1_is_hex);
+        p1_hex.setHidden(!split || !p1_is_hex);
         p1_tab.setHidden(!split || !show_tabs);
         if split {
-            p1_sci.setFrame(NSRect::new(NSPoint::new(right_x, ed_y), NSSize::new(right_w, ed_h)));
+            let f1 = NSRect::new(NSPoint::new(right_x, ed_y), NSSize::new(right_w, ed_h));
+            p1_sci.setFrame(f1);
+            p1_hex.setFrame(f1);
             p1_tab.setFrame(NSRect::new(NSPoint::new(right_x, h - tab_h), NSSize::new(right_w, tab_h)));
         }
         self.splitter.setHidden(!split);
@@ -576,6 +649,12 @@ impl App {
     pub fn apply_view_settings(&mut self) {
         apply_view_settings_to(&self.sci, &self.settings);
         apply_view_settings_to(&self.other.sci, &self.settings);
+        if self.cur_large() {
+            self.sci.send(SCI_SETWRAPMODE, 0, 0);
+        }
+        if self.with_other_pane(|a| a.cur_large()) == Some(true) {
+            self.other.sci.send(SCI_SETWRAPMODE, 0, 0);
+        }
         self.line_num_digits = 0;
         self.update_line_number_width();
     }
@@ -652,6 +731,9 @@ impl App {
         s.send(SCI_SETUSETABS, (!st.use_spaces) as usize, 0);
         s.send(SCI_SETINDENT, 0, 0);
         s.send(SCI_SETREADONLY, d.read_only as usize, 0);
+        // Wrapping 5 million lines keeps Scintilla busy for minutes.
+        let wrap = st.word_wrap && !d.large_file;
+        s.send(SCI_SETWRAPMODE, if wrap { SC_WRAP_WORD as usize } else { 0 }, 0);
     }
 
     // ------------------------------------------------------------------
@@ -666,7 +748,8 @@ impl App {
         let lang = self.docs[self.cur].lang.clone();
         self.docs[self.cur].lexer_set = true;
         let info = langs::info(&lang);
-        let lexer = info.map(|i| i.lexer).unwrap_or("null");
+        // A large document has no style bytes to lex into.
+        let lexer = if self.cur_large() { "null" } else { info.map(|i| i.lexer).unwrap_or("null") };
         {
         let s = &self.sci;
         s.set_lexer(lexer);
@@ -718,7 +801,12 @@ impl App {
         }
         }
         self.apply_styles();
-        self.sci.send(SCI_COLOURISE, 0, -1);
+        // Lexing a whole 500 MB JSON file up front takes ~25 s. Small files
+        // are lexed now (fold levels ready for the fold commands); larger
+        // ones as they are shown, with idle styling (init_editor_view).
+        if self.sci.length() <= COLOURISE_ALL_MAX {
+            self.sci.send(SCI_COLOURISE, 0, -1);
+        }
     }
 
     /// Apply theme styles for the current document's language
@@ -770,7 +858,15 @@ impl App {
 
     /// Create a Scintilla document and register it (not shown yet).
     pub(crate) fn create_doc(&mut self, path: Option<PathBuf>) -> usize {
-        let sci_doc = self.sci.send(SCI_CREATEDOCUMENT, 0, SC_DOCUMENTOPTION_DEFAULT as isize);
+        self.create_doc_opts(path, false)
+    }
+
+    /// `create_doc`; a `large` document is created the way Notepad++ creates
+    /// one under the large file restriction: without style bytes (half the
+    /// memory, no lexing) and with 64-bit positions (files over 2 GiB).
+    pub(crate) fn create_doc_opts(&mut self, path: Option<PathBuf>, large: bool) -> usize {
+        let opts = if large { SC_DOCUMENTOPTION_STYLES_NONE | SC_DOCUMENTOPTION_TEXT_LARGE } else { SC_DOCUMENTOPTION_DEFAULT };
+        let sci_doc = self.sci.send(SCI_CREATEDOCUMENT, 0, opts as isize);
         let untitled = if path.is_none() { self.next_untitled_name() } else { String::new() };
         let id = self.next_id;
         self.next_id += 1;
@@ -793,6 +889,10 @@ impl App {
             tab_color: None,
             udl: None,
             monitoring: false,
+            large_file: large,
+            snapshot_gen: None,
+            hex: None,
+            text_loaded: true,
         });
         self.docs.len() - 1
     }
@@ -853,15 +953,31 @@ impl App {
         self.sci.send(SCI_SETXOFFSET, st.x_offset.max(0) as usize, 0);
         self.sci.send(SCI_SETFIRSTVISIBLELINE, st.first_line, 0);
         self.reset_scroll_tracking();
+        self.sync_hex_view();
         self.refresh_chrome();
         self.on_update_ui(true);
         self.panels_doc_changed();
     }
 
+    pub fn is_large_doc(&self, idx: usize) -> bool {
+        self.docs.get(idx).is_some_and(|d| d.large_file)
+    }
+
+    /// The current document is open under the large file restriction.
+    pub fn cur_large(&self) -> bool {
+        self.is_large_doc(self.cur)
+    }
+
+    /// Would a file of `bytes` bytes be opened under the large file
+    /// restriction?
+    pub fn is_large_size(&self, bytes: u64) -> bool {
+        self.settings.large_file_restriction && bytes >= self.settings.large_file_size_mb.max(1) * 1024 * 1024
+    }
+
     pub fn is_dirty(&self, idx: usize) -> bool {
         let d = &self.docs[idx];
         let modified = if idx == self.cur { self.sci.call(SCI_GETMODIFY) != 0 } else { d.modified };
-        modified || d.force_dirty
+        modified || d.force_dirty || d.hex_modified()
     }
 
     fn is_pristine_untitled(&self, idx: usize) -> bool {
@@ -931,18 +1047,29 @@ impl App {
             }
             std::fs::write(path, b"").map_err(|e| e.to_string())?;
         }
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+        let large = self.is_large_size(size);
         // Replace a pristine "new 1" like Notepad++ does.
         let replace = self.docs.len() == 1 && self.cur == 0 && self.is_pristine_untitled(0);
-        let idx = self.create_doc(Some(path.to_path_buf()));
+        // Binary data goes to the hex editor, never through a text decoder.
+        if let Some(r) = self.open_binary(path, replace) {
+            return r;
+        }
+        let idx = self.create_doc_opts(Some(path.to_path_buf()), large);
         self.switch_to(idx);
-        self.load_bytes(&bytes, None);
+        if let Err(e) = self.load_file(path, None) {
+            self.close_doc_silently(idx);
+            return Err(e.to_string());
+        }
         let d = &mut self.docs[idx];
         d.mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
         d.read_only = std::fs::metadata(path).map(|m| m.permissions().readonly()).unwrap_or(false);
         // A UDL claiming the extension wins over the built-in languages.
-        let (lang, udl) = self.detect_language_of(path);
+        let (lang, udl) = if large { (None, None) } else { self.detect_language_of(path) };
         let lang = lang.or_else(|| {
+            if large {
+                return None;
+            }
             let head = self.sci.text_range(0, self.sci.length().min(1024));
             Langs::detect_from_content(&head).map(|s| s.to_string())
         });
@@ -960,30 +1087,62 @@ impl App {
         Ok(idx)
     }
 
-    /// Load raw bytes into the current document (decoding them).
-    pub(crate) fn load_bytes(&mut self, bytes: &[u8], enc: Option<TextEncoding>) {
-        let decoded = match enc {
-            Some(e) => encoding::decode_as(bytes, e),
-            None => encoding::decode(bytes),
-        };
-        let eol = encoding::detect_eol(&decoded.text).unwrap_or(self.settings.default_eol);
+    /// Load a file into the current document.
+    pub(crate) fn load_file(&mut self, path: &Path, enc: Option<TextEncoding>) -> std::io::Result<()> {
+        let mut f = std::fs::File::open(path)?;
+        let size = f.metadata()?.len() as usize;
+        self.load_reader(&mut f, size, enc)
+    }
+
+    /// Read, decode and load a file's bytes into the current document.
+    ///
+    /// The text goes into Scintilla a few megabytes at a time as it is read
+    /// and decoded, with undo collection off: a 500 MB file is held once,
+    /// in Scintilla, instead of also as file bytes, as a decoded string and
+    /// as the undo record of the insertion.
+    pub(crate) fn load_reader<R: std::io::Read + std::io::Seek>(&mut self, r: &mut R, size: usize, enc: Option<TextEncoding>) -> std::io::Result<()> {
         let ro = self.sci.call(SCI_GETREADONLY);
-        self.sci.send(SCI_SETREADONLY, 0, 0);
-        self.sci.send(SCI_SETCHANGEHISTORY, 0, 0);
-        self.sci.set_text(&decoded.text);
-        self.sci.call(SCI_EMPTYUNDOBUFFER);
-        self.sci.call(SCI_SETSAVEPOINT);
+        let s = &self.sci;
+        s.send(SCI_SETREADONLY, 0, 0);
+        s.send(SCI_SETCHANGEHISTORY, 0, 0);
+        s.send(SCI_SETUNDOCOLLECTION, 0, 0);
+        s.call(SCI_CLEARALL);
+        s.send(SCI_ALLOCATE, size + 1024, 0);
+        let sized = Cell::new(false);
+        let result = encoding::decode_stream(r, enc, || {
+            // Clearing everything frees Scintilla's buffers: allocate again
+            // so that the second pass doesn't grow them step by step.
+            s.call(SCI_CLEARALL);
+            s.send(SCI_ALLOCATE, size + 1024, 0);
+            sized.set(false);
+        }, |piece| {
+            if !sized.get() && piece.len() >= 1 << 20 {
+                // Size the line index once, from the line density of the
+                // first piece, instead of letting it grow (and copy) step
+                // by step over millions of lines.
+                sized.set(true);
+                let nl = piece.bytes().filter(|&b| b == b'\n').count();
+                let est = (nl as f64 * size as f64 / piece.len() as f64 * 1.05) as usize + 1024;
+                s.send(SCI_ALLOCATELINES, est, 0);
+            }
+            s.send_bytes(SCI_APPENDTEXT, piece.as_bytes());
+        });
+        s.send(SCI_SETUNDOCOLLECTION, 1, 0);
+        s.call(SCI_EMPTYUNDOBUFFER);
+        s.call(SCI_SETSAVEPOINT);
+        let eol = encoding::detect_eol_bytes(s.range_bytes(0, s.length())).unwrap_or(self.settings.default_eol);
         self.enable_change_history();
         self.sci.send(SCI_SETREADONLY, ro as usize, 0);
         self.sci.goto_pos(0);
         let d = &mut self.docs[self.cur];
-        d.encoding = decoded.encoding;
+        d.encoding = result.as_ref().map(|e| *e).unwrap_or(TextEncoding::Utf8);
         d.eol = eol;
         d.force_dirty = false;
         d.modified = false;
         self.sci.send(SCI_SETEOLMODE, eol.sci_mode(), 0);
         self.line_num_digits = 0;
         self.update_line_number_width();
+        result.map(|_| ())
     }
 
     /// Reload current document from disk (File ▸ Reload from Disk).
@@ -1001,11 +1160,24 @@ impl App {
                 return;
             }
         }
-        match std::fs::read(&path) {
-            Ok(bytes) => {
+        if self.cur_hex().is_some() {
+            self.reload_hex(&path);
+            return;
+        }
+        // Opened before the document is cleared, so that a missing or
+        // unreadable file leaves the text as it was.
+        match std::fs::File::open(&path) {
+            Ok(mut file) => {
                 let caret = self.sci.current_pos();
                 let first = self.sci.call(SCI_GETFIRSTVISIBLELINE) as usize;
-                self.load_bytes(&bytes, enc);
+                let size = file.metadata().map(|m| m.len() as usize).unwrap_or(0);
+                if let Err(e) = self.load_reader(&mut file, size, enc) {
+                    // Only part of the file is loaded: don't let it be
+                    // saved over the real one.
+                    self.docs[self.cur].read_only = true;
+                    self.sci.send(SCI_SETREADONLY, 1, 0);
+                    dialogs::info(self.mtm, "Reload failed", &format!("{e}\n\nThe document shows only part of the file and was made read-only."));
+                }
                 self.docs[self.cur].mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
                 self.docs[self.cur].missing_reported = false;
                 self.apply_language();
@@ -1024,10 +1196,21 @@ impl App {
         if idx != self.cur {
             self.switch_to(idx);
         }
-        let text = self.sci.text();
+        let r = self.write_shown_doc(idx, path);
+        if prev != idx {
+            self.switch_to(prev);
+        }
+        r
+    }
+
+    /// `write_doc` for the shown document `idx`.
+    fn write_shown_doc(&mut self, idx: usize, path: &Path) -> Result<(), String> {
+        if let Some(h) = self.docs[idx].hex.clone() {
+            // The bytes, exactly.
+            return std::fs::write(path, &h.borrow().bytes).map_err(|e| e.to_string());
+        }
         let enc = self.docs[idx].encoding;
-        let (bytes, lossy) = encoding::encode(&text, enc);
-        if lossy {
+        if matches!(enc, TextEncoding::Legacy(_)) && encoding::has_unmappable(&self.sci.text_cow(), enc) {
             let r = dialogs::alert(
                 self.mtm,
                 "Encoding warning",
@@ -1043,11 +1226,23 @@ impl App {
                 return Err("Cancelled".into());
             }
         }
-        std::fs::write(path, &bytes).map_err(|e| e.to_string())?;
-        if prev != idx {
-            self.switch_to(prev);
+        self.write_text_to(path, enc).map_err(|e| e.to_string())
+    }
+
+    /// Write the shown document to `path` in `enc` straight from
+    /// Scintilla's buffer, encoding a piece at a time: saving never builds
+    /// the whole file in memory (UTF-8 is written as it is stored).
+    fn write_text_to(&self, path: &Path, enc: TextEncoding) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut f = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(path)?);
+        match enc {
+            TextEncoding::Utf8 | TextEncoding::Utf8Bom => {
+                f.write_all(enc.bom())?;
+                f.write_all(self.sci.range_bytes(0, self.sci.length()))?;
+            }
+            _ => encoding::write_encoded(&mut f, &self.sci.text_cow(), enc)?,
         }
-        Ok(())
+        f.flush()
     }
 
     /// Save document `idx` (asking for a name if untitled).
@@ -1079,6 +1274,9 @@ impl App {
             self.switch_to(idx);
         }
         self.sci.call(SCI_SETSAVEPOINT);
+        if let Some(h) = &self.docs[idx].hex {
+            h.borrow_mut().mark_saved();
+        }
         let sd = self.docs[idx].sci_doc;
         self.set_modified_flag(sd, false);
         let d = &mut self.docs[idx];
@@ -1295,12 +1493,22 @@ impl App {
         if self.docs.is_empty() {
             return;
         }
+        if let Some(fields) = self.hex_status() {
+            let st = &self.status;
+            for (f, t) in [&st.lang, &st.size, &st.pos, &st.eol, &st.enc, &st.mode].into_iter().zip(fields) {
+                f.setStringValue(&NSString::from_str(&t));
+            }
+            return;
+        }
         let s = &self.sci;
         let d = &self.docs[self.cur];
-        let lang = match &d.udl {
+        let mut lang = match &d.udl {
             Some(u) => format!("User Defined language file - {u}"),
             None => langs::info(&d.lang).map(|i| i.long).unwrap_or("Normal text file").to_string(),
         };
+        if d.large_file {
+            lang.push_str(" (large file)");
+        }
         let len = s.length();
         let lines = s.line_count();
         let pos = s.current_pos();
@@ -1314,7 +1522,7 @@ impl App {
                 .sum();
             format!("Sel: {} | {} ranges", total, nsel)
         } else if se > ss {
-            let chars = s.send(SCI_COUNTCHARACTERS, ss, se as isize);
+            let chars = s.count_chars(ss, se);
             let sel_lines = s.line_from_pos(se) - s.line_from_pos(ss) + 1;
             format!("Sel: {} | {}", chars, sel_lines)
         } else {
@@ -1415,7 +1623,7 @@ impl App {
     pub fn on_update_ui(&mut self, sel_or_content_changed: bool) {
         self.update_line_number_width();
         self.update_status();
-        if self.settings.brace_highlight {
+        if self.settings.brace_highlight && !self.cur_large() {
             self.brace_match();
         }
         if sel_or_content_changed || self.settings.smart_highlight {
@@ -1424,7 +1632,7 @@ impl App {
     }
 
     /// Notepad_plus::braceMatch.
-    fn brace_match(&self) {
+    fn brace_match(&mut self) {
         let s = &self.sci;
         let caret = s.current_pos();
         let len = s.length();
@@ -1441,7 +1649,16 @@ impl App {
                 s.send(SCI_SETHIGHLIGHTGUIDE, 0, 0);
             }
             Some(a) => {
-                let b = s.send(SCI_BRACEMATCH, a, 0);
+                let doc = s.call(SCI_GETDOCPOINTER);
+                let key = (doc, a, doc_generation(doc));
+                let b = match self.last_brace {
+                    Some((k, b)) if k == key => b,
+                    _ => {
+                        let b = s.send(SCI_BRACEMATCH, a, 0);
+                        self.last_brace = Some((key, b));
+                        b
+                    }
+                };
                 if b < 0 {
                     s.send(SCI_BRACEBADLIGHT, a, 0);
                     s.send(SCI_SETHIGHLIGHTGUIDE, 0, 0);
@@ -1652,21 +1869,32 @@ impl App {
                 continue;
             }
             self.switch_to(i);
+            if f.hex {
+                // Back in the hex editor, with its unsaved bytes.
+                self.restore_hex(f.backup.as_deref().map(Path::new));
+                let d = &mut self.docs[i];
+                d.read_only = f.read_only || d.read_only;
+                d.pinned = f.pinned;
+                d.tab_color = f.tab_color;
+                continue;
+            }
             if let Some(enc) = TextEncoding::from_id(&f.encoding) {
                 if enc != self.docs[i].encoding && f.backup.is_none() {
                     if let Some(p) = self.docs[i].path.clone() {
-                        if let Ok(bytes) = std::fs::read(&p) {
-                            self.load_bytes(&bytes, Some(enc));
-                        }
+                        let _ = self.load_file(&p, Some(enc));
                     }
                 }
                 self.docs[i].encoding = enc;
             }
             // Unsaved snapshot.
             if let Some(b) = &f.backup {
-                if let Ok(text) = std::fs::read_to_string(b) {
+                // Raw bytes: snapshots are written straight from Scintilla's
+                // buffer, which may hold bytes that aren't valid UTF-8.
+                if let Ok(text) = std::fs::read(b) {
                     self.sci.send(SCI_SETCHANGEHISTORY, 0, 0);
-                    self.sci.set_text(&text);
+                    self.sci.send(SCI_SETUNDOCOLLECTION, 0, 0);
+                    self.sci.set_text_bytes(&text);
+                    self.sci.send(SCI_SETUNDOCOLLECTION, 1, 0);
                     self.sci.call(SCI_EMPTYUNDOBUFFER);
                     if self.docs[i].path.is_some() {
                         self.docs[i].force_dirty = true;
@@ -1751,14 +1979,32 @@ impl App {
                 continue;
             }
             let mut backup = None;
-            if backups && (dirty || (d.path.is_none())) {
-                // Snapshot the text of the doc.
+            if let Some(h) = d.hex.clone().filter(|_| backups && (dirty || d.path.is_none())) {
+                // A document in the hex editor: snapshot its bytes.
+                let h = h.borrow();
+                let gen = h.generation | 1 << 63;
+                let file = dir.join(format!("{}@{}.txt", sanitize(&d.display_name()), d.id));
+                let fresh = d.snapshot_gen == Some(gen) && file.exists();
+                if fresh || std::fs::write(&file, &h.bytes).is_ok() {
+                    drop(h);
+                    self.docs[i].snapshot_gen = Some(gen);
+                    keep_backups.push(file.clone());
+                    backup = Some(file.to_string_lossy().to_string());
+                }
+            } else if backups && (dirty || (d.path.is_none())) {
+                // Snapshot the text of the doc (written straight from
+                // Scintilla's buffer, and only when it changed since the
+                // last snapshot: rewriting an unchanged 500 MB document
+                // every 30 s would stall typing and wear the disk).
                 self.sci.send(SCI_SETDOCPOINTER, 0, self.docs[i].sci_doc);
-                let text = self.sci.text();
+                let gen = doc_generation(self.docs[i].sci_doc);
                 let d = &self.docs[i];
-                if d.path.is_some() || !text.is_empty() || dirty {
+                if d.path.is_some() || self.sci.length() > 0 || dirty {
                     let file = dir.join(format!("{}@{}.txt", sanitize(&d.display_name()), d.id));
-                    if std::fs::write(&file, text.as_bytes()).is_ok() {
+                    let fresh = d.snapshot_gen == Some(gen) && file.exists();
+                    let ok = fresh || std::fs::write(&file, self.sci.range_bytes(0, self.sci.length())).is_ok();
+                    if ok {
+                        self.docs[i].snapshot_gen = Some(gen);
                         keep_backups.push(file.clone());
                         backup = Some(file.to_string_lossy().to_string());
                     }
@@ -1783,6 +2029,7 @@ impl App {
                 read_only: d.read_only,
                 pinned: d.pinned,
                 tab_color: d.tab_color,
+                hex: d.hex.is_some(),
             });
         }
         // Restore shown document.
@@ -1984,6 +2231,18 @@ impl App {
     pub fn validate_menu_item(&mut self, item: &NSMenuItem) -> bool {
         use cmd::*;
         let tag = item.tag();
+        let hex = self.docs[self.cur].hex.as_ref().map(|h| h.borrow().insert_mode);
+        if tag == VIEW_HEX {
+            item.setState(hex.is_some() as isize);
+            return true;
+        }
+        if tag == HEX_INSERT_MODE {
+            item.setState((hex == Some(true)) as isize);
+            return hex.is_some();
+        }
+        if hex.is_some() && crate::hexcmd::hex_refuses(tag) {
+            return false;
+        }
         let st = &self.settings;
         let d = &self.docs[self.cur];
         let check = |b: bool| item.setState(if b { 1 } else { 0 });
@@ -2258,7 +2517,12 @@ pub fn apply_theme_to(s: &Sci, theme: &Theme, st: &Settings, lang: &str) {
 /// ScintillaEditView::init: per-view Scintilla options (both editor views).
 fn init_editor_view(s: &Sci) {
     s.send(SCI_SETCODEPAGE, SC_CP_UTF8 as usize, 0);
-    s.send(SCI_SETMODEVENTMASK, 0, 0);
+    // Text insertions and deletions only: they count document generations
+    // (on_sci_notification) so unchanged snapshots aren't rewritten.
+    s.send(SCI_SETMODEVENTMASK, (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT) as usize, 0);
+    // Style what is shown a slice at a time in idle time instead of
+    // blocking on lexing everything above it (end of a large JSON file).
+    s.send(SCI_SETIDLESTYLING, SC_IDLESTYLING_TOVISIBLE as usize, 0);
     s.send(SCI_SETMULTIPLESELECTION, 1, 0);
     s.send(SCI_SETADDITIONALSELECTIONTYPING, 1, 0);
     s.send(SCI_SETMULTIPASTE, SC_MULTIPASTE_EACH as usize, 0);

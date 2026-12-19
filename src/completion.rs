@@ -33,6 +33,10 @@ impl App {
 
     pub(crate) fn autocomplete_char_added(&mut self, ch: i32) {
         let Some(c) = u32::try_from(ch).ok().and_then(char::from_u32) else { return };
+        // Word completion scans the whole document on every keystroke.
+        if self.cur_large() {
+            return;
+        }
         self.ensure_ac_language();
         let opts = self.ac_options();
         self.completer.on_char_added(&self.sci, c, &opts);

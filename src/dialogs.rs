@@ -213,7 +213,7 @@ pub fn preferences(mtm: MainThreadMarker, st: &mut Settings) -> bool {
     a.addButtonWithTitle(&s("OK"));
     a.addButtonWithTitle(&s("Cancel"));
     let w = 460.0;
-    let h = 560.0;
+    let h = 616.0;
     let v = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, w, h));
     let mut y = h - 26.0;
     let row = |y: &mut f64| {
@@ -288,6 +288,13 @@ pub fn preferences(mtm: MainThreadMarker, st: &mut Settings) -> bool {
     let ac_from = text_field(mtm, &st.ac_from_char.to_string(), rect(412.0, r, 40.0, 24.0));
     v.addSubview(&ac_from);
 
+    let r = row(&mut y);
+    let large = checkbox(mtm, "Large file restriction from", st.large_file_restriction, rect(0.0, r + 2.0, 200.0, 20.0));
+    v.addSubview(&large);
+    let large_mb = text_field(mtm, &st.large_file_size_mb.to_string(), rect(205.0, r, 60.0, 24.0));
+    v.addSubview(&large_mb);
+    v.addSubview(&label(mtm, "MB (no syntax highlighting, wrap, …)", rect(270.0, r + 2.0, 190.0, 20.0)));
+
     y -= 6.0;
     let checks: Vec<(&str, bool)> = vec![
         ("Auto-indent", st.auto_indent),
@@ -300,6 +307,7 @@ pub fn preferences(mtm: MainThreadMarker, st: &mut Settings) -> bool {
         ("Auto-completion: ignore numbers", st.ac_ignore_numbers),
         ("Function parameters hint on input", st.ac_param_hint),
         ("Auto-insert closing HTML/XML tag", st.ac_close_tag),
+        ("Open binary files in the hex editor", st.hex_open_binary),
     ];
     let mut boxes = Vec::new();
     for (t, on) in checks {
@@ -348,6 +356,11 @@ pub fn preferences(mtm: MainThreadMarker, st: &mut Settings) -> bool {
     st.ac_ignore_numbers = on(&boxes[7]);
     st.ac_param_hint = on(&boxes[8]);
     st.ac_close_tag = on(&boxes[9]);
+    st.hex_open_binary = on(&boxes[10]);
+    st.large_file_restriction = on(&large);
+    if let Some(v) = num(&large_mb).filter(|v| (1..=1_000_000).contains(v)) {
+        st.large_file_size_mb = v as u64;
+    }
     st.ac_mode = ac.indexOfSelectedItem().clamp(0, 3) as _;
     if let Some(v) = num(&ac_from).filter(|v| (1..=9).contains(v)) {
         st.ac_from_char = v as _;
