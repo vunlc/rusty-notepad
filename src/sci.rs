@@ -76,6 +76,17 @@ impl Sci {
             let obj: *mut AnyObject = msg_send![cls, alloc];
             let obj: *mut AnyObject = msg_send![obj, initWithFrame: frame];
             let view: Retained<NSView> = Retained::from_raw(obj as *mut NSView).expect("ScintillaView init");
+            // No rubber-band overscroll (Notepad++ has none). Scintilla's
+            // content view snaps the scroll origin to whole lines in
+            // adjustScroll:, and on recent macOS that snapping during an
+            // elastic snap-back trips an AppKit assertion
+            // (NSScrollingBehaviorLegacy, ongoingSnapBackAnimation) and aborts.
+            let scroll: *mut AnyObject = msg_send![&*view, scrollView];
+            if !scroll.is_null() {
+                const NS_SCROLL_ELASTICITY_NONE: isize = 1;
+                let _: () = msg_send![scroll, setVerticalScrollElasticity: NS_SCROLL_ELASTICITY_NONE];
+                let _: () = msg_send![scroll, setHorizontalScrollElasticity: NS_SCROLL_ELASTICITY_NONE];
+            }
             let func: isize = msg_send![&*view, message: SCI_GETDIRECTFUNCTION as u32, wParam: 0usize, lParam: 0isize];
             let ptr: isize = msg_send![&*view, message: SCI_GETDIRECTPOINTER as u32, wParam: 0usize, lParam: 0isize];
             let func: SciDirectFn = std::mem::transmute::<isize, SciDirectFn>(func);

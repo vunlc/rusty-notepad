@@ -2563,8 +2563,15 @@ void EditView::PaintText(Surface *surfaceWindow, const EditModel &model, const V
 		}
 		for (;;) {
 			int yposScreen = screenLinePaintFirst * vsDraw.lineHeight;
-			int ypos = bufferedDraw ? 0 : yposScreen;
 			Sci::Line lineVisible = model.TopLineOfMain() + screenLinePaintFirst;
+			if (lineVisible < 0) {
+				// Rusty Notepad: the paint area can start above the document
+				// (macOS elastic overscroll). Laying out a negative line writes
+				// before the LineLayout buffers, so start at the first line.
+				yposScreen -= static_cast<int>(lineVisible) * vsDraw.lineHeight;
+				lineVisible = 0;
+			}
+			int ypos = bufferedDraw ? 0 : yposScreen;
 			while (lineVisible < model.pcs->LinesDisplayed() && yposScreen < rcArea.bottom) {
 
 				const Sci::Line lineDoc = model.pcs->DocFromDisplay(lineVisible);

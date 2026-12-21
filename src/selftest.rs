@@ -37,6 +37,24 @@ pub fn run(app: &mut App, dir: &Path) -> i32 {
     let _ = std::fs::create_dir_all(dir);
     eprintln!("Rusty Notepad self test in {}", dir.display());
 
+    // --- editor scroll views -----------------------------------------------
+    // Rubber-band overscroll is off: with it, Scintilla's line snapping during
+    // an elastic snap-back aborts in AppKit (see Sci::new).
+    let elasticity = |v: &objc2_app_kit::NSView| -> (isize, isize) {
+        use objc2::msg_send;
+        use objc2::runtime::AnyObject;
+        let sv: *mut AnyObject = unsafe { msg_send![v, scrollView] };
+        if sv.is_null() {
+            return (-1, -1);
+        }
+        unsafe { (msg_send![sv, verticalScrollElasticity], msg_send![sv, horizontalScrollElasticity]) }
+    };
+    let (main_v, main_h) = elasticity(&app.sci.view);
+    let (other_v, other_h) = elasticity(&app.other.sci.view);
+    t.check("editor scroll views don't rubber-band", [main_v, main_h, other_v, other_h] == [1; 4], || {
+        format!("main {main_v}/{main_h}, other {other_v}/{other_h} (1 = NSScrollElasticityNone)")
+    });
+
     // --- line operations -------------------------------------------------
     app.new_doc();
     set_doc_text(app, "pear\napple\nfig\napple\n");

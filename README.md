@@ -64,7 +64,7 @@ cargo run -- --selftest /tmp/rusty-notepad-selftest # end-to-end test driving th
 cargo run --release -- --perftest big.log /tmp/perf   # time opening, editing, searching and saving a large file
 ```
 
-The self-test starts the real application with a live Scintilla view and runs about 140 checks without user interaction. It covers line operations, find/replace and regex replacement, the results panel, bookmarks, encodings and saving, language detection and lexing, folding, comments, auto-indent, tab state, macros, session snapshot/restore, split view, docking panels, the Function List, incremental search, hashing, hidden lines, multi-selection, User Defined Languages, shortcut overrides, the right-click menu, style overrides and themes. It exits with a non-zero status if any check fails. Both tests use their own settings folder inside the given directory, never the user's.
+The self-test starts the real application with a live Scintilla view and runs about 140 checks without user interaction. It covers the editor scroll views (no rubber-band overscroll), line operations, find/replace and regex replacement, the results panel, bookmarks, encodings and saving, language detection and lexing, folding, comments, auto-indent, tab state, macros, session snapshot/restore, split view, docking panels, the Function List, incremental search, hashing, hidden lines, multi-selection, User Defined Languages, shortcut overrides, the right-click menu, style overrides and themes. It exits with a non-zero status if any check fails. Both tests use their own settings folder inside the given directory, never the user's.
 
 The perf test opens the given file in the real editor and prints the time and memory of each step (open, paint, page down, typing, select all, find, word wrap, panels, snapshot, save, close).
 
@@ -136,7 +136,7 @@ macOS conventions replace Notepad++'s Ctrl-based shortcuts where the two conflic
 
 ## Vendored code
 
-- `vendor/scintilla`: Scintilla 5.6.9 from Notepad++ 8.9.9.1 (`include`, `src`, `cocoa`), unmodified.
+- `vendor/scintilla`: Scintilla 5.6.9 from Notepad++ 8.9.9.1 (`include`, `src`, `cocoa`). The only change: `EditView::PaintText` and `MarginView::PaintOneMargin` start painting at line 0 when the paint area begins above the document. Before this, a negative line was laid out, which wrote one byte before a `LineLayout` buffer and corrupted the heap (macOS asks for such areas during elastic overscroll).
 - `vendor/lexilla`: Lexilla 5.5.5 from Notepad++ 8.9.9.1, including Notepad++'s own `LexSearchResult.cxx` and `LexUser.cxx`. The only change is in `LexUser.cxx`, which drops the unused `#include <windows.h>` and adds a portable `_itoa`.
 - `resources/mermaid`: Mermaid 13.0.0 (`dist/mermaid.min.js` from the npm package, unmodified), with its `LICENSE` and `THIRD_PARTY_NOTICES`. It is embedded in the binary and runs only inside the Markdown Preview.
 - `resources/`: `langs.model.xml`, `stylers.model.xml`, the themes, `functionList`, `autoCompletion`, `nativeLang`, `userDefineLangs`, `contextMenu.xml` and the icon, all from Notepad++.
