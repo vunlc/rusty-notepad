@@ -17,12 +17,12 @@ objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 block2 = "0.6"
 encoding_rs = "0.8"
-chardetng = "0.1"
-fancy-regex = "0.14"
-roxmltree = "0.20"
+chardetng = "1"
+fancy-regex = "0.22"
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-dirs = "6"
+dirs = "7"
 chrono = "0.4"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 ammonia = "4.2.6"

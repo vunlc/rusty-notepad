@@ -119,7 +119,7 @@ pub fn detect_encoding(bytes: &[u8]) -> TextEncoding {
 /// 500 MB file takes seconds; these two samples are what decide between
 /// UTF-8 and the legacy code pages.
 fn guess_legacy(head: &[u8], bad_at: usize, bad: &[u8]) -> TextEncoding {
-    let mut det = chardetng::EncodingDetector::new();
+    let mut det = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
     let head = &head[..head.len().min(DETECT_SAMPLE)];
     if bad_at + DETECT_SAMPLE / 4 <= head.len() {
         det.feed(head, true);
@@ -130,7 +130,7 @@ fn guess_legacy(head: &[u8], bad_at: usize, bad: &[u8]) -> TextEncoding {
         let tail = &bad[skip..bad.len().min(skip + DETECT_SAMPLE / 4)];
         det.feed(tail, true);
     }
-    let enc = det.guess(None, true);
+    let enc = det.guess(None, chardetng::Utf8Detection::Allow);
     if enc == encoding_rs::UTF_8 {
         TextEncoding::Utf8
     } else {
